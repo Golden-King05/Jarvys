@@ -49,7 +49,6 @@ await db.executeMultiple(`
     note TEXT NOT NULL DEFAULT '',
     author TEXT NOT NULL
   );
-  CREATE TABLE IF NOT EXISTS places (query TEXT PRIMARY KEY, lat REAL, lon REAL);
 `);
 
 export type Author = "You" | "Claude" | "Jarvys";

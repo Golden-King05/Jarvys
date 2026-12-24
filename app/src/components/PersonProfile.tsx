@@ -3,6 +3,7 @@ import { ActivityIndicator, Image, ScrollView, StyleSheet, Text, TouchableOpacit
 import { api, type FamilyProfile, type FamilyTree, type ProfileFile } from "../api";
 import { fonts } from "../theme";
 import { factText, fullName, lifespan, yearOf } from "../utils/familyTree";
+import { findPlace, type Point } from "../utils/findPlace";
 import { pickUpload, type Upload } from "../utils/pickUpload";
 import FileViewer from "./FileViewer";
 import PlaceMap from "./PlaceMap";
@@ -16,8 +17,6 @@ interface Props {
   onClose: () => void;
   onOpenPerson: (id: string) => void;
 }
-
-type Point = { lat: number; lon: number } | null;
 
 const emptyEvent = { date: "", title: "", place: "", details: "" };
 
@@ -93,7 +92,7 @@ export default function PersonProfile({ tree, personId, baseUrl, token, onClose,
         if (gone) return;
         if (place in places) continue;
         try {
-          const { point } = await api.findPlace(baseUrl, token, place);
+          const point = await findPlace(place);
           if (!gone) setPlaces((p) => ({ ...p, [place]: point }));
         } catch {
           // The timeline reads fine without a pin.

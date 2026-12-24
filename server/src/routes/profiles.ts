@@ -3,7 +3,6 @@
 import { Router, type Response } from "express";
 import { z } from "zod";
 import { db, getSharedTreeOwners } from "../db.js";
-import { geocode } from "../geo.js";
 import { asyncHandler } from "../middleware/asyncHandler.js";
 import type { AuthedRequest } from "../middleware/auth.js";
 import { addLifeEvent, findPerson, getProfile, restoreProfileText, saveProfileText } from "../profileStore.js";
@@ -272,34 +271,5 @@ profilesRouter.delete(
       args: [Number(req.params.id), req.userId!],
     });
     res.json({ ok: true });
-  })
-);
-
-// Finds a place for the timeline map. Answers are remembered, and new lookups
-// are spaced out as the map service requires.
-let nextLookup = 0;
-profilesRouter.get(
-  "/place",
-  asyncHandler(async (req: AuthedRequest, res) => {
-    const query = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 200) : "";
-    if (!query) return invalid(res);
-    const known = await db.execute({ sql: "SELECT lat, lon FROM places WHERE query = ?", args: [query] });
-    if (known.rows[0]) {
-      const { lat, lon } = known.rows[0];
-      return res.json({ point: lat === null ? null : { lat: Number(lat), lon: Number(lon) } });
-    }
-    const wait = Math.max(0, nextLookup - Date.now());
-    nextLookup = Date.now() + wait + 1100;
-    await new Promise((resolve) => setTimeout(resolve, wait));
-    const result = await geocode(query);
-    const point = "error" in result ? null : { lat: result.lat, lon: result.lon };
-    // Only "no such place" is worth remembering, not an outage.
-    if (point || ("error" in result && result.error.startsWith("Couldn't find"))) {
-      await db.execute({
-        sql: "INSERT OR REPLACE INTO places (query, lat, lon) VALUES (?, ?, ?)",
-        args: [query, point?.lat ?? null, point?.lon ?? null],
-      });
-    }
-    res.json({ point });
   })
 );

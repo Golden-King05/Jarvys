@@ -792,9 +792,6 @@ export const api = {
   deleteHighlight: (baseUrl: string, token: string, highlightId: number) =>
     request<{ ok: true }>(baseUrl, `/genealogy/highlights/${highlightId}`, { method: "DELETE", token }),
 
-  findPlace: (baseUrl: string, token: string, query: string) =>
-    request<{ point: { lat: number; lon: number } | null }>(baseUrl, `/genealogy/place?q=${encodeURIComponent(query)}`, { token }),
-
   deleteFamilyTree: (baseUrl: string, token: string) =>
     request<{ ok: boolean }>(baseUrl, "/genealogy", { method: "DELETE", token }),
 };
