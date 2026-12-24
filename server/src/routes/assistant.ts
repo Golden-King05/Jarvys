@@ -25,6 +25,8 @@ function toApiSettings(row: AssistantSettingsRow) {
 }
 
 async function getSettingsRow(userId: string) {
+  // An account added straight to the database has no settings yet.
+  await db.execute({ sql: "INSERT OR IGNORE INTO assistant_settings (user_id) VALUES (?)", args: [userId] });
   const result = await db.execute({
     sql: "SELECT * FROM assistant_settings WHERE user_id = ?",
     args: [userId],
