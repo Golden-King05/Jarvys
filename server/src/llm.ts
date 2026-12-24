@@ -4,7 +4,15 @@ import { findMapPointsByName, findMapPointsByTag, getDistinctTagKeys, type Point
 import { flightToMapPoint, getFlightsInBoundingBox } from "./flights.js";
 import { calculateDistance, categoryIcon, findPlaces, geocode, geocodeArea } from "./geo.js";
 import { getGeminiReply, verifyRegionStatuses } from "./gemini.js";
-import { FAMILY_TREE_PROMPT, FAMILY_TREE_TOOLS, hasFamilyTreeAccess, isFamilyTreeTool, runFamilyTreeTool } from "./treeTools.js";
+import {
+  asksForChange,
+  FAMILY_TREE_PROMPT,
+  FAMILY_TREE_TOOLS,
+  hasFamilyTreeAccess,
+  isAboutFamily,
+  isFamilyTreeTool,
+  runFamilyTreeTool,
+} from "./treeTools.js";
 import { getActiveAlerts, getNwsForecast } from "./nws.js";
 import { getPointTagReference } from "./pointTags.js";
 import { extractRegionsFromText, findRegions, type RegionType } from "./regions.js";
@@ -1304,16 +1312,20 @@ async function runGroqPath(params: {
   droppedMessages: number;
   offerThinkingTool: boolean;
   familyTree: boolean;
+  familyFocus: boolean;
 }): Promise<ChatResult> {
   const { apiKey, userId, systemPrompt, message, offerThinkingTool } = params;
   const familyTools = params.familyTree ? FAMILY_TREE_TOOLS.map((f) => ({ type: "function", function: f })) : [];
-  const tools = [...GROQ_TOOLS, ...familyTools];
+  const baseTools = params.familyFocus ? [SEARCH_WIKIPEDIA_TOOL, SEARCH_WEB_TOOL] : GROQ_TOOLS;
+  const tools = [...baseTools, ...familyTools];
   const { history, droppedMessages } = trimHistoryForGroq(
     params.history,
     params.droppedMessages,
     systemPrompt,
     message,
-    GROQ_TOOLS_TOKEN_ESTIMATE + (familyTools.length ? estimateTokens(JSON.stringify(familyTools)) : 0)
+    params.familyFocus
+      ? estimateTokens(JSON.stringify(tools))
+      : GROQ_TOOLS_TOKEN_ESTIMATE + (familyTools.length ? estimateTokens(JSON.stringify(familyTools)) : 0)
   );
 
   // Ask a narrow yes/no question up front rather than hoping the model
@@ -1365,7 +1377,7 @@ async function runGroqPath(params: {
     { role: "user", content: message },
   ];
 
-  const forceForecastTool = looksLikeForecastRequest(message);
+  const forceForecastTool = !params.familyFocus && looksLikeForecastRequest(message);
 
   for (let iteration = 0; iteration < MAX_TOOL_ITERATIONS; iteration++) {
     const res = await fetch(GROQ_API_URL, {
@@ -1492,7 +1504,21 @@ function shortError(err: unknown): string {
   return text.replace(/AIza[\w-]+|gsk_\w+|key=[^&\s"]+/g, "***").replace(/\s+/g, " ").slice(0, 300);
 }
 
-export async function getAssistantReply(params: {
+type ReplyParams = Parameters<typeof replyWithModels>[0];
+
+export async function getAssistantReply(params: ReplyParams): Promise<ChatResult> {
+  const familyTree = await hasFamilyTreeAccess(params.userId);
+  const previous = [...params.history].reverse().find((t) => t.role === "user")?.content;
+  const familyFocus = familyTree && isAboutFamily(params.message, previous);
+  const result = await replyWithModels(params, familyTree, familyFocus);
+  // A model can claim an edit it never made, so say so from what actually ran.
+  if (familyFocus && result.reply && asksForChange(params.message) && !result.toolsUsed.includes("edit_family_tree")) {
+    result.reply += "\n\n(Note: nothing in your family tree was changed.)";
+  }
+  return result;
+}
+
+async function replyWithModels(params: {
   userId: string;
   assistantName: string;
   instructions: string;
@@ -1503,15 +1529,25 @@ export async function getAssistantReply(params: {
   // Defaults to "groq". The other provider is still used as an automatic
   // backup if the preferred one is down, regardless of which is preferred.
   preferredProvider?: Provider;
-}): Promise<ChatResult> {
+}, familyTree: boolean, familyFocus: boolean): Promise<ChatResult> {
   const groqKey = process.env.GROQ_API_KEY;
   const preferred = params.preferredProvider ?? "groq";
 
-  const familyTree = await hasFamilyTreeAccess(params.userId);
-  const systemPrompt = [buildSystemPrompt(params.assistantName, params.instructions), familyTree ? FAMILY_TREE_PROMPT : null]
+  const systemPrompt = (
+    familyFocus
+      ? [
+          `You are ${params.assistantName}, a helpful personal assistant.`,
+          "Reply in plain conversational text with no markdown, briefly and directly.",
+          FAMILY_TREE_PROMPT,
+          params.instructions ? `Follow these instructions from your user: ${params.instructions}` : null,
+        ]
+      : [buildSystemPrompt(params.assistantName, params.instructions), familyTree ? FAMILY_TREE_PROMPT : null]
+  )
     .filter(Boolean)
     .join(" ");
-  const { history, droppedMessages } = trimHistory(params.history, systemPrompt, params.message);
+  // Old turns cost allowance the family lookups need.
+  const recent = familyFocus ? params.history.slice(-4) : params.history;
+  const { history, droppedMessages } = trimHistory(recent, systemPrompt, params.message);
 
   // The user already approved deep thinking (a prior call's checkDifficulty
   // returned a thinkingRequest and they clicked yes) — hand this one to
@@ -1525,6 +1561,7 @@ export async function getAssistantReply(params: {
       droppedMessages,
       thinking: true,
       familyTree,
+      familyFocus,
     });
     return { ...result, provider: "gemini", providerNote: null };
   }
@@ -1539,6 +1576,7 @@ export async function getAssistantReply(params: {
         droppedMessages,
         thinking: false,
         familyTree,
+        familyFocus,
       });
       return { ...result, provider: "gemini", providerNote: null };
     } catch (err) {
@@ -1564,6 +1602,7 @@ export async function getAssistantReply(params: {
           droppedMessages,
           offerThinkingTool: false,
           familyTree,
+          familyFocus,
         });
         return { ...result, providerNote: "Gemini (your default) was unavailable, so this reply came from Groq instead." };
       } catch (groqErr) {
@@ -1597,6 +1636,7 @@ export async function getAssistantReply(params: {
       droppedMessages,
       offerThinkingTool: !params.forceReasoningEffort,
       familyTree,
+      familyFocus,
     });
   } catch (err) {
     if (!(err instanceof GroqRateLimitError)) {
@@ -1616,6 +1656,7 @@ export async function getAssistantReply(params: {
         droppedMessages,
         thinking: false,
         familyTree,
+        familyFocus,
       });
       return {
         ...result,

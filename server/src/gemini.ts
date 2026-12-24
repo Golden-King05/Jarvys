@@ -14,6 +14,8 @@ import { findArticlesInArea, getWikipediaByTitle, searchWikipedia, wikipediaTitl
 
 const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 const GEMINI_MODEL = process.env.GEMINI_MODEL ?? "gemini-3.8-flash";
+// Used when the main model is overloaded.
+const GEMINI_BACKUP_MODEL = "gemini-3.6-flash";
 
 // Approximate — Gemini's Flash family is generally documented around a
 // 1M-token context window. Adjust via GEMINI_CONTEXT_WINDOW if that's off
@@ -963,6 +965,7 @@ export async function getGeminiReply(params: {
   droppedMessages: number;
   thinking: boolean;
   familyTree: boolean;
+  familyFocus: boolean;
 }): Promise<ChatResult> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
@@ -1001,10 +1004,11 @@ export async function getGeminiReply(params: {
   const calledTools = new Set<string>();
   const toolsUsed = new Set<string>();
   const toolsFailed = new Set<string>();
-  const forceForecastTool = looksLikeForecastRequest(params.message);
+  const forceForecastTool = !params.familyFocus && looksLikeForecastRequest(params.message);
 
+  let model = GEMINI_MODEL;
   for (let iteration = 0; iteration < MAX_TOOL_ITERATIONS; iteration++) {
-    const res = await fetch(`${GEMINI_API_BASE}/${GEMINI_MODEL}:generateContent?key=${apiKey}`, {
+    const send = () => fetch(`${GEMINI_API_BASE}/${model}:generateContent?key=${apiKey}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -1013,7 +1017,9 @@ export async function getGeminiReply(params: {
         tools: [
           {
             functionDeclarations: [
-              ...SEARCH_WIKIPEDIA_TOOL.functionDeclarations,
+              ...SEARCH_WIKIPEDIA_TOOL.functionDeclarations.filter(
+                (f) => !params.familyFocus || f.name === "search_wikipedia" || f.name === "search_web"
+              ),
               ...(params.familyTree ? FAMILY_TREE_TOOLS : []),
             ],
           },
@@ -1032,6 +1038,14 @@ export async function getGeminiReply(params: {
         },
       }),
     });
+    let res = await send();
+    if (res.status === 503) {
+      // A turn can't change models once a tool call is under way, so later
+      // rounds just try the same one again after a moment.
+      if (iteration === 0) model = GEMINI_BACKUP_MODEL;
+      else await new Promise((resolve) => setTimeout(resolve, 2000));
+      res = await send();
+    }
 
     if (!res.ok) {
       const detail = await res.text().catch(() => "");

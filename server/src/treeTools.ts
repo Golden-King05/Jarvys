@@ -56,8 +56,20 @@ export const FAMILY_TREE_TOOLS = [
   },
 ];
 
+// A family question gets a much smaller request (only these and the lookup
+// tools), which is what fits the small per-minute allowance on a free model.
+const FAMILY_WORDS =
+  /\b(family|tree|ancest\w*|genealog\w*|relatives?|great|grand(ma|pa|mother|father|parents?|son|daughter|child\w*)|mother|father|mom|dad|mum|parents?|brothers?|sisters?|siblings?|spouse|wife|husband|married|marriage|cousins?|aunts?|uncles?|born|died|buried|maiden)\b/i;
+const PRONOUNS = /\b(he|she|they|him|her|them|his|their)\b/i;
+const CHANGE_WORDS = /\b(update|add|change|set|record|remove|delete|fix|correct|put)\b/i;
+
+export const isAboutFamily = (message: string, previousUserMessage = "") =>
+  FAMILY_WORDS.test(message) || (PRONOUNS.test(message) && FAMILY_WORDS.test(previousUserMessage));
+
+export const asksForChange = (message: string) => CHANGE_WORDS.test(message);
+
 export const FAMILY_TREE_PROMPT =
-  "The user has given you access to their family tree. Use search_family_tree and get_family_ancestors for questions about their relatives rather than guessing, and say so if the tree doesn't record something. Change it with edit_family_tree only when the user asks you to, then tell them exactly what you changed and that they can undo it in the Genealogy tab.";
+  "The user has given you access to their family tree, even if an earlier reply said otherwise. Never say you changed the tree unless edit_family_tree returned done in this reply. Use search_family_tree and get_family_ancestors for questions about their relatives rather than guessing, and say so if the tree doesn't record something. Change it with edit_family_tree only when the user asks you to, then tell them exactly what you changed and that they can undo it in the Genealogy tab.";
 
 export const isFamilyTreeTool = (name: string) => FAMILY_TREE_TOOLS.some((t) => t.name === name);
 
