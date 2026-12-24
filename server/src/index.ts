@@ -4,6 +4,7 @@ import express, { type NextFunction, type Request, type Response } from "express
 import { authRouter } from "./routes/auth.js";
 import { assistantRouter } from "./routes/assistant.js";
 import { flightsRouter } from "./routes/flights.js";
+import { genealogyRouter } from "./routes/genealogy.js";
 import { geocodeRouter } from "./routes/geocode.js";
 import { inventoryRouter } from "./routes/inventory.js";
 import { lidarTilesRouter } from "./routes/lidarTiles.js";
@@ -30,6 +31,7 @@ app.use("/osm-editor", osmEditorRouter);
 app.use("/geocode", geocodeRouter);
 app.use("/lidar-tiles", lidarTilesRouter);
 app.use("/inventory", inventoryRouter);
+app.use("/genealogy", genealogyRouter);
 
 // Last-resort net: any route error that reaches here (typically forwarded by
 // asyncHandler) gets a clean response instead of an unhandled exception.

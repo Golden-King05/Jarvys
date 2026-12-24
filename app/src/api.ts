@@ -302,6 +302,33 @@ export function setSessionEndedHandler(handler: typeof onSessionEnded) {
   onSessionEnded = handler;
 }
 
+export interface FamilyFact {
+  date?: string;
+  place?: string;
+}
+
+export interface FamilyPerson {
+  id: string;
+  given: string;
+  surname: string;
+  suffix?: string;
+  title?: string;
+  sex?: "M" | "F";
+  birth?: FamilyFact;
+  death?: FamilyFact;
+  burial?: FamilyFact;
+  father?: string;
+  mother?: string;
+  spouses: { id: string; married?: FamilyFact; divorced?: boolean }[];
+  children: string[];
+  doubts?: { parent: "father" | "mother"; text: string }[];
+}
+
+export interface FamilyTree {
+  rootId: string;
+  people: Record<string, FamilyPerson>;
+}
+
 async function request<T>(
   baseUrl: string,
   path: string,
@@ -627,4 +654,13 @@ export const api = {
       token,
       body: { barcode },
     }),
+
+  getFamilyTree: (baseUrl: string, token: string) =>
+    request<{ tree: FamilyTree | null }>(baseUrl, "/genealogy", { token }),
+
+  importFamilyTree: (baseUrl: string, token: string, fileBase64: string) =>
+    request<{ tree: FamilyTree }>(baseUrl, "/genealogy", { method: "PUT", token, body: { fileBase64 } }),
+
+  deleteFamilyTree: (baseUrl: string, token: string) =>
+    request<{ ok: boolean }>(baseUrl, "/genealogy", { method: "DELETE", token }),
 };

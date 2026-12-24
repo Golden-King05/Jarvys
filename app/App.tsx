@@ -14,16 +14,19 @@ import { fonts } from "./src/theme";
 import type { LayerCommand, MapData } from "./src/api";
 import type { BaseLayerKind } from "./src/utils/baseLayer";
 import LoginScreen from "./src/screens/LoginScreen";
+import GenealogyScreen from "./src/screens/GenealogyScreen";
 import HomeScreen from "./src/screens/HomeScreen";
 import InventoryScreen from "./src/screens/InventoryScreen";
 import JlosmeScreen from "./src/screens/JlosmeScreen";
 import MapScreen from "./src/screens/MapScreen";
 import SettingsScreen from "./src/screens/SettingsScreen";
 
-type Tab = "chat" | "map" | "editor" | "inventory" | "settings";
+type Tab = "chat" | "map" | "editor" | "genealogy" | "inventory" | "settings";
 
 function AuthedApp() {
   const [tab, setTab] = useState<Tab>("chat");
+  // Mounted on first visit and then kept, so the chart keeps your place.
+  const [treeOpened, setTreeOpened] = useState(false);
   const [mapData, setMapData] = useState<MapData | null>(null);
   const [verifySignal, setVerifySignal] = useState(0);
   // Lifted out of MapScreen so they survive switching away from the Map tab
@@ -60,6 +63,14 @@ function AuthedApp() {
           </TouchableOpacity>
           <TouchableOpacity onPress={() => setTab("editor")}>
             <Text style={tab === "editor" ? styles.tabActive : styles.tab}>JLOSME</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => {
+              setTreeOpened(true);
+              setTab("genealogy");
+            }}
+          >
+            <Text style={tab === "genealogy" ? styles.tabActive : styles.tab}>Genealogy</Text>
           </TouchableOpacity>
         </View>
         <View style={styles.tabGroup}>
@@ -113,6 +124,11 @@ function AuthedApp() {
           />
         ) : null}
         {tab === "editor" ? <JlosmeScreen /> : null}
+        {treeOpened ? (
+          <View style={[styles.flex, tab !== "genealogy" && styles.hidden]}>
+            <GenealogyScreen />
+          </View>
+        ) : null}
         {tab === "inventory" ? <InventoryScreen /> : null}
         {tab === "settings" ? <SettingsScreen /> : null}
       </View>
@@ -210,7 +226,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: "#eee",
   },
-  tabGroup: { flexDirection: "row", gap: 24 },
+  tabGroup: { flexDirection: "row", gap: 18 },
   tab: { fontFamily: fonts.regular, fontSize: 16, color: "#888" },
   tabActive: { fontFamily: fonts.semiBold, fontSize: 16, color: "#000" },
 });

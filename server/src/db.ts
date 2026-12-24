@@ -26,6 +26,12 @@ await db.executeMultiple(`
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 
+  CREATE TABLE IF NOT EXISTS family_trees (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    data_json TEXT NOT NULL,
+    imported_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
   CREATE TABLE IF NOT EXISTS assistant_settings (
     user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     assistant_name TEXT NOT NULL DEFAULT 'Jarvys',
@@ -860,4 +866,21 @@ export async function deleteInventoryItem(userId: string, id: string): Promise<b
     args: [id, userId],
   });
   return result.rowsAffected > 0;
+}
+
+export async function getFamilyTreeJson(userId: string): Promise<string | null> {
+  const result = await db.execute({ sql: "SELECT data_json FROM family_trees WHERE user_id = ?", args: [userId] });
+  return result.rows[0] ? String(result.rows[0].data_json) : null;
+}
+
+export async function saveFamilyTreeJson(userId: string, json: string): Promise<void> {
+  await db.execute({
+    sql: `INSERT INTO family_trees (user_id, data_json) VALUES (?, ?)
+          ON CONFLICT(user_id) DO UPDATE SET data_json = excluded.data_json, imported_at = datetime('now')`,
+    args: [userId, json],
+  });
+}
+
+export async function deleteFamilyTree(userId: string): Promise<void> {
+  await db.execute({ sql: "DELETE FROM family_trees WHERE user_id = ?", args: [userId] });
 }
