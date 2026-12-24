@@ -1573,7 +1573,7 @@ export async function getAssistantReply(params: {
         }
         console.error("Groq backup also failed after Gemini:", groqErr);
         throw new Error(
-          "Gemini (your default) is unavailable, and Groq — its backup — has also hit its limit right now. Please try again in a moment."
+          `Gemini (your default) is unavailable, and Groq — its backup — has also hit its limit right now. Please try again in a moment. (${shortError(err)})`
         );
       }
     }
@@ -1631,7 +1631,7 @@ export async function getAssistantReply(params: {
       // 200 reply) so the client's retry-button logic actually fires.
       console.error("Gemini backup also failed after Groq:", geminiErr);
       throw new Error(
-        `Groq's limit was reached${retrySuffix}, and Gemini — its backup — is also temporarily unavailable right now. Please try again in a moment.`
+        `Groq's limit was reached${retrySuffix}, and Gemini — its backup — is also temporarily unavailable right now. Please try again in a moment. (${shortError(geminiErr)})`
       );
     }
   }
