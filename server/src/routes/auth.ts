@@ -73,7 +73,9 @@ authRouter.post(
     const { email, password } = parsed.data;
 
     const accountKey = email.toLowerCase();
-    const clientKey = `${req.ip}|${accountKey}`;
+    // Render is behind Cloudflare, which sets this header to the caller's address and
+    // replaces anything the caller sends. req.ip there varies between the proxies in between.
+    const clientKey = `${req.header("cf-connecting-ip") ?? req.ip}|${accountKey}`;
     if (!perClient.take(clientKey) || !perAccount.take(accountKey)) {
       return res.status(429).json(TOO_MANY);
     }
