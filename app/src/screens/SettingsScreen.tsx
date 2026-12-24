@@ -30,7 +30,7 @@ function refreshApp() {
 }
 
 export default function SettingsScreen() {
-  const { baseUrl, token, logout } = useAuth();
+  const { baseUrl, token, logout, changePassword: saveNewPassword } = useAuth();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [assistantName, setAssistantName] = useState("");
@@ -79,7 +79,7 @@ export default function SettingsScreen() {
     setPasswordError(null);
     setPasswordChanged(false);
     try {
-      await api.changePassword(baseUrl, token, currentPassword, newPassword);
+      await saveNewPassword(currentPassword, newPassword);
       setCurrentPassword("");
       setNewPassword("");
       setPasswordChanged(true);

@@ -1,12 +1,27 @@
 import { randomUUID } from "node:crypto";
 import { Router } from "express";
 import { z } from "zod";
+import { createAttemptLimiter } from "../attemptLimiter.js";
 import { db, type UserRow } from "../db.js";
 import { hashPassword, signToken, verifyPassword } from "../auth.js";
 import { asyncHandler } from "../middleware/asyncHandler.js";
 import { requireAuth, type AuthedRequest } from "../middleware/auth.js";
 
 export const authRouter = Router();
+
+// The per-account cap is higher so that one stranger guessing can't easily
+// lock the owner out, while guesses spread over many addresses still stop.
+const perClient = createAttemptLimiter(10, 15 * 60 * 1000);
+const perAccount = createAttemptLimiter(50, 60 * 60 * 1000);
+const passwordChanges = createAttemptLimiter(10, 15 * 60 * 1000);
+const TOO_MANY = { error: "Too many attempts. Please wait a while and try again." };
+
+// Open only until the first account exists, unless ALLOW_SIGNUPS=true.
+async function signupsOpen(): Promise<boolean> {
+  if (process.env.ALLOW_SIGNUPS === "true") return true;
+  const result = await db.execute("SELECT 1 FROM users LIMIT 1");
+  return result.rows.length === 0;
+}
 
 const credentialsSchema = z.object({
   email: z.string().email(),
@@ -16,6 +31,9 @@ const credentialsSchema = z.object({
 authRouter.post(
   "/register",
   asyncHandler(async (req, res) => {
+    if (!(await signupsOpen())) {
+      return res.status(403).json({ error: "Sign-ups are closed on this server." });
+    }
     const parsed = credentialsSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid input" });
@@ -54,6 +72,12 @@ authRouter.post(
     }
     const { email, password } = parsed.data;
 
+    const accountKey = email.toLowerCase();
+    const clientKey = `${req.ip}|${accountKey}`;
+    if (!perClient.take(clientKey) || !perAccount.take(accountKey)) {
+      return res.status(429).json(TOO_MANY);
+    }
+
     const result = await db.execute({
       sql: "SELECT * FROM users WHERE email = ?",
       args: [email],
@@ -63,7 +87,9 @@ authRouter.post(
       return res.status(401).json({ error: "Invalid email or password" });
     }
 
-    const token = signToken({ userId: user.id });
+    perClient.clear(clientKey);
+    perAccount.clear(accountKey);
+    const token = signToken({ userId: user.id, version: user.token_version });
     res.json({ token, user: { id: user.id, email: user.email } });
   })
 );
@@ -87,6 +113,9 @@ authRouter.put(
       return res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid input" });
     }
     const { currentPassword, newPassword } = parsed.data;
+    if (!passwordChanges.take(req.userId!)) {
+      return res.status(429).json(TOO_MANY);
+    }
 
     const result = await db.execute({
       sql: "SELECT * FROM users WHERE id = ?",
@@ -97,11 +126,14 @@ authRouter.put(
       return res.status(401).json({ error: "Current password is incorrect" });
     }
 
-    await db.execute({
-      sql: "UPDATE users SET password_hash = ? WHERE id = ?",
+    const updated = await db.execute({
+      sql: "UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ? RETURNING token_version",
       args: [hashPassword(newPassword), req.userId!],
     });
-    res.json({ ok: true });
+    passwordChanges.clear(req.userId!);
+    // Every older token is now dead, so this device needs a fresh one.
+    const token = signToken({ userId: req.userId!, version: Number(updated.rows[0].token_version) });
+    res.json({ ok: true, token });
   })
 );
 

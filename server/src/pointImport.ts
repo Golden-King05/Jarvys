@@ -1,3 +1,4 @@
+import { fetchPublicPage } from "./publicFetch.js";
 import { getWikipediaByTitle, wikipediaTitleFromUrl } from "./wikipedia.js";
 
 const USER_AGENT = "Jarvys-personal-assistant/1.0 (https://github.com/Golden-King05/Jarvys)";
@@ -44,11 +45,11 @@ export async function importPointFromUrl(url: string): Promise<ImportedPoint | {
     // throw. Left uncaught this propagates as an unhandled rejection and
     // crashes the whole server (confirmed in production for the same
     // pattern elsewhere), not just this one request.
-    const res = await fetch(url, { headers: { "User-Agent": USER_AGENT }, signal: AbortSignal.timeout(10000) });
-    if (!res.ok) {
+    const res = await fetchPublicPage(url, USER_AGENT);
+    if (res.status < 200 || res.status >= 300) {
       return { error: `Couldn't load that URL (${res.status})` };
     }
-    const html = await res.text();
+    const html = res.text;
     const title = extractHtmlTitle(html) ?? url;
     return { name: title, blurb: "", icon: "🔗", urls: [url], lat: null, lon: null };
   } catch (err) {

@@ -143,6 +143,13 @@ for (const column of ["map_data_json", "tools_used_json", "tools_failed_json"]) 
   }
 }
 
+// Bumped on a password change, which invalidates every token signed before it.
+try {
+  await db.execute("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0");
+} catch (err) {
+  if (!(err instanceof Error) || !/duplicate column/i.test(err.message)) throw err;
+}
+
 // assistant_settings predates preferred_provider — same deal.
 try {
   await db.execute("ALTER TABLE assistant_settings ADD COLUMN preferred_provider TEXT NOT NULL DEFAULT 'groq'");
@@ -175,6 +182,7 @@ export interface UserRow {
   id: string;
   email: string;
   password_hash: string;
+  token_version: number;
   created_at: string;
 }
 

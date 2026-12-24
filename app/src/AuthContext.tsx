@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
-import { api } from "./api";
+import { api, setSessionEndedHandler } from "./api";
 import { tokenStorage } from "./storage";
 
 // The hosted server (Render). No longer user-configurable — this was a
@@ -20,6 +20,7 @@ interface AuthContextValue {
   serverStatus: ServerStatus;
   login: (email: string, password: string) => Promise<void>;
   register: (email: string, password: string) => Promise<void>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   logout: () => Promise<void>;
 }
 
@@ -35,6 +36,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setToken(storedToken);
       setLoading(false);
     });
+  }, []);
+
+  useEffect(() => {
+    setSessionEndedHandler(async (failedToken) => {
+      // A late reply to a request sent with an older token mustn't end a newer session.
+      if ((await tokenStorage.get()) !== failedToken) return;
+      await tokenStorage.clear();
+      setToken(null);
+    });
+    return () => setSessionEndedHandler(null);
   }, []);
 
   // A returning user with a stored token skips straight to the authed app
@@ -68,6 +79,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       },
       register: async (email: string, password: string) => {
         const { token: newToken } = await api.register(BASE_URL, email, password);
+        await tokenStorage.set(newToken);
+        setToken(newToken);
+      },
+      changePassword: async (currentPassword: string, newPassword: string) => {
+        if (!token) return;
+        const { token: newToken } = await api.changePassword(BASE_URL, token, currentPassword, newPassword);
+        if (!newToken) return;
         await tokenStorage.set(newToken);
         setToken(newToken);
       },

@@ -169,9 +169,15 @@ export interface MapCanvasHandle {
 
 const DEFAULT_CENTER: [number, number] = [39.8283, -98.5795];
 
+// Leaflet renders these strings as HTML, and names/icons come from public
+// sources (OpenStreetMap, imported pages, search results).
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
 function emojiIcon(L: Leaflet, icon: string) {
   return L.divIcon({
-    html: `<div style="font-size:22px;line-height:1;transform:translate(-50%,-50%)">${icon}</div>`,
+    html: `<div style="font-size:22px;line-height:1;transform:translate(-50%,-50%)">${escapeHtml(icon)}</div>`,
     className: "",
     iconSize: [0, 0],
   });
@@ -191,7 +197,7 @@ function emojiIconWithBadge(L: Leaflet, icon: string, count: number) {
       ? `<div style="position:absolute;top:-4px;right:-4px;background:#2980b9;color:#fff;border-radius:8px;min-width:16px;height:16px;padding:0 3px;font-size:10px;font-weight:600;line-height:16px;text-align:center">${count}</div>`
       : "";
   return L.divIcon({
-    html: `<div style="position:relative;font-size:22px;line-height:1;transform:translate(-50%,-50%)">${icon}${badge}</div>`,
+    html: `<div style="position:relative;font-size:22px;line-height:1;transform:translate(-50%,-50%)">${escapeHtml(icon)}${badge}</div>`,
     className: "",
     iconSize: [0, 0],
   });
@@ -370,7 +376,7 @@ const MapCanvas = React.forwardRef<MapCanvasHandle, MapCanvasProps>(function Map
           // just isn't draggable.
           const marker = L.marker([p.lat, p.lon], { icon: emojiIcon(L, p.icon ?? "📍"), draggable: Boolean(p.id) })
             .addTo(layer)
-            .bindPopup(p.address ? `${p.label}<br>${p.address}` : p.label)
+            .bindPopup(p.address ? `${escapeHtml(p.label)}<br>${escapeHtml(p.address)}` : escapeHtml(p.label))
             .on("click", () => onPointPress?.(p));
           if (p.id) {
             marker.on("dragend", () => {

@@ -13,6 +13,8 @@ import { pointsRouter } from "./routes/points.js";
 import { wikipediaRouter } from "./routes/wikipedia.js";
 
 const app = express();
+app.disable("x-powered-by");
+app.set("trust proxy", 1); // Render's proxy, so req.ip is the caller's address
 app.use(cors());
 app.use(express.json({ limit: "15mb" })); // room for base64-encoded voice clips
 

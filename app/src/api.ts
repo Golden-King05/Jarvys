@@ -296,6 +296,12 @@ export class CancelledError extends ApiError {
   cancelled = true as const;
 }
 
+let onSessionEnded: ((failedToken: string) => void) | null = null;
+
+export function setSessionEndedHandler(handler: typeof onSessionEnded) {
+  onSessionEnded = handler;
+}
+
 async function request<T>(
   baseUrl: string,
   path: string,
@@ -333,6 +339,7 @@ async function request<T>(
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    if (data.code === "session_expired" && options.token) onSessionEnded?.(options.token);
     throw new ApiError(data.error ?? `Request failed (${res.status})`);
   }
   return data as T;
@@ -366,7 +373,7 @@ export const api = {
     }),
 
   changePassword: (baseUrl: string, token: string, currentPassword: string, newPassword: string) =>
-    request<{ ok: boolean }>(baseUrl, "/auth/password", {
+    request<{ ok: boolean; token?: string }>(baseUrl, "/auth/password", {
       method: "PUT",
       token,
       body: { currentPassword, newPassword },
