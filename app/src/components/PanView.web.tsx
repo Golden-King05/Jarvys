@@ -5,7 +5,7 @@ import type { PanViewProps } from "./PanView";
 // a pinch or the scroll wheel. The gestures are handled here because browsers
 // lock a touch scroll to one axis. Half a screen of space surrounds the chart,
 // so it can be moved freely even when all of it fits.
-export default function PanView({ width, height, focusX, focusY, resetKey, viewport, onZoom, children }: PanViewProps) {
+export default function PanView({ width, height, focusX, focusY, resetKey, viewport, onZoom, locked, children }: PanViewProps) {
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<HTMLDivElement>(null);
   const lastReset = useRef<string | null>(null);
@@ -14,6 +14,8 @@ export default function PanView({ width, height, focusX, focusY, resetKey, viewp
   // The point under the fingers or pointer, which should stay there through a zoom.
   const anchor = useRef<{ x: number; y: number; fx: number; fy: number; at: number } | null>(null);
   const dragged = useRef(false);
+  const lockedRef = useRef(locked);
+  lockedRef.current = locked;
   const zoom = useRef(onZoom);
   zoom.current = onZoom;
   const size = useRef({ width, height });
@@ -80,7 +82,7 @@ export default function PanView({ width, height, focusX, focusY, resetKey, viewp
         : { ...a, spread: 0 };
     };
     const down = (e: PointerEvent) => {
-      if (e.pointerType === "mouse" && e.button !== 0) return;
+      if (lockedRef.current || (e.pointerType === "mouse" && e.button !== 0)) return;
       // A finger lifted outside the page can leave a stale entry behind.
       if (e.isPrimary) pointers.clear();
       if (pointers.size === 0) dragged.current = false;

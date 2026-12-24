@@ -344,13 +344,59 @@ export interface FamilyTreeView {
   changes: FamilyTreeChange[];
 }
 
+export interface ProfileFile {
+  id: number;
+  kind: "document" | "image";
+  title: string;
+  date: string;
+  description: string;
+  mime: string;
+  thumb: string;
+  // What the highlights of this person on it say.
+  notes: string;
+}
+
+export interface TimelineEntry {
+  eventId?: number;
+  fileId?: number;
+  date: string;
+  title: string;
+  details: string;
+  place: string;
+  author?: string;
+  thumb?: string;
+}
+
+export interface FamilyProfile {
+  personId: string;
+  summary: string;
+  story: string;
+  canRestore: boolean;
+  updatedBy: string | null;
+  timeline: TimelineEntry[];
+  files: ProfileFile[];
+}
+
+export interface FamilyFile {
+  id: number;
+  kind: ProfileFile["kind"];
+  title: string;
+  date: string;
+  description: string;
+  mime: string;
+  dataUri: string;
+  highlights: { id: number; personId: string; x: number; y: number; w: number; h: number; note: string; author: string }[];
+}
+
+const personPath = (personId: string) => `/genealogy/people/${encodeURIComponent(personId)}`;
+
 async function request<T>(
   baseUrl: string,
   path: string,
-  options: { method?: string; token?: string; body?: unknown; signal?: AbortSignal } = {}
+  options: { method?: string; token?: string; body?: unknown; signal?: AbortSignal; timeoutMs?: number } = {}
 ): Promise<T> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? REQUEST_TIMEOUT_MS);
   const externalSignal = options.signal;
   const onExternalAbort = () => controller.abort();
   externalSignal?.addEventListener("abort", onExternalAbort);
@@ -683,6 +729,71 @@ export const api = {
 
   undoFamilyTreeChange: (baseUrl: string, token: string) =>
     request<FamilyTreeView>(baseUrl, "/genealogy/undo", { method: "POST", token }),
+
+  getPersonProfile: (baseUrl: string, token: string, personId: string) =>
+    request<FamilyProfile>(baseUrl, personPath(personId), { token }),
+
+  saveProfileText: (baseUrl: string, token: string, personId: string, text: { summary?: string; story?: string }) =>
+    request<FamilyProfile>(baseUrl, personPath(personId), { method: "PUT", token, body: text }),
+
+  restoreProfileText: (baseUrl: string, token: string, personId: string) =>
+    request<FamilyProfile>(baseUrl, `${personPath(personId)}/restore`, { method: "POST", token }),
+
+  addLifeEvent: (
+    baseUrl: string,
+    token: string,
+    personId: string,
+    event: { date: string; title: string; place: string; details: string }
+  ) => request<FamilyProfile>(baseUrl, `${personPath(personId)}/events`, { method: "POST", token, body: event }),
+
+  deleteLifeEvent: (baseUrl: string, token: string, eventId: number) =>
+    request<{ ok: true }>(baseUrl, `/genealogy/events/${eventId}`, { method: "DELETE", token }),
+
+  addFamilyFile: (
+    baseUrl: string,
+    token: string,
+    file: {
+      personId: string;
+      kind: ProfileFile["kind"];
+      title: string;
+      date: string;
+      description: string;
+      fileBase64: string;
+      thumb: string;
+    }
+  ) => request<FamilyProfile>(baseUrl, "/genealogy/files", { method: "POST", token, body: file, timeoutMs: 180_000 }),
+
+  getFamilyFile: (baseUrl: string, token: string, fileId: number) =>
+    request<FamilyFile>(baseUrl, `/genealogy/files/${fileId}`, { token, timeoutMs: 180_000 }),
+
+  updateFamilyFile: (
+    baseUrl: string,
+    token: string,
+    fileId: number,
+    details: { kind: ProfileFile["kind"]; title: string; date: string; description: string }
+  ) => request<FamilyFile>(baseUrl, `/genealogy/files/${fileId}`, { method: "PUT", token, body: details, timeoutMs: 180_000 }),
+
+  deleteFamilyFile: (baseUrl: string, token: string, fileId: number) =>
+    request<{ ok: true }>(baseUrl, `/genealogy/files/${fileId}`, { method: "DELETE", token }),
+
+  addHighlight: (
+    baseUrl: string,
+    token: string,
+    fileId: number,
+    mark: { personId: string; x: number; y: number; w: number; h: number; note: string }
+  ) =>
+    request<FamilyFile>(baseUrl, `/genealogy/files/${fileId}/highlights`, {
+      method: "POST",
+      token,
+      body: mark,
+      timeoutMs: 180_000,
+    }),
+
+  deleteHighlight: (baseUrl: string, token: string, highlightId: number) =>
+    request<{ ok: true }>(baseUrl, `/genealogy/highlights/${highlightId}`, { method: "DELETE", token }),
+
+  findPlace: (baseUrl: string, token: string, query: string) =>
+    request<{ point: { lat: number; lon: number } | null }>(baseUrl, `/genealogy/place?q=${encodeURIComponent(query)}`, { token }),
 
   deleteFamilyTree: (baseUrl: string, token: string) =>
     request<{ ok: boolean }>(baseUrl, "/genealogy", { method: "DELETE", token }),

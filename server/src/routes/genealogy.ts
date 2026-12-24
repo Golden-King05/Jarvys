@@ -19,9 +19,11 @@ import { GedcomError, parseGedcomFile } from "../gedcom.js";
 import { asyncHandler } from "../middleware/asyncHandler.js";
 import { requireAuth, type AuthedRequest } from "../middleware/auth.js";
 import { applyEdits, EditError, editSchema, undoEdits } from "../treeEdit.js";
+import { profilesRouter } from "./profiles.js";
 
 export const genealogyRouter = Router();
 genealogyRouter.use(requireAuth);
+genealogyRouter.use(profilesRouter);
 
 async function view(ownerId: string) {
   const stored = await getFamilyTree(ownerId);

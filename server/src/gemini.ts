@@ -1011,6 +1011,8 @@ export async function getGeminiReply(params: {
     const send = () => fetch(`${GEMINI_API_BASE}/${model}:generateContent?key=${apiKey}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      // A request that never comes back should hand over to the other model.
+      signal: AbortSignal.timeout(params.thinking ? 90_000 : 30_000),
       body: JSON.stringify({
         contents,
         systemInstruction: { parts: [{ text: params.systemPrompt }] },

@@ -14,6 +14,7 @@ import { api, type FamilyFact, type FamilyTree, type FamilyTreeView } from "../a
 import { useAuth } from "../AuthContext";
 import FanChart from "../components/FanChart";
 import PanView from "../components/PanView";
+import PersonProfile from "../components/PersonProfile";
 import { fonts } from "../theme";
 import { factText, fullName, lifespan } from "../utils/familyTree";
 import { buildFanLayout, deepestLine } from "../utils/fanLayout";
@@ -48,6 +49,8 @@ export default function GenealogyScreen() {
   const [spouseIndex, setSpouseIndex] = useState(0);
   const [query, setQuery] = useState("");
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const [profileId, setProfileId] = useState<string | null>(null);
+  const [summary, setSummary] = useState("");
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
 
@@ -193,6 +196,20 @@ export default function GenealogyScreen() {
   }, []);
 
   useEffect(() => setZoom(1), [focusId, spouseId, generations]);
+
+  // The short note shown beside the chart, re-read when a profile closes.
+  useEffect(() => {
+    setSummary("");
+    if (!token || !selectedId || profileId) return;
+    let gone = false;
+    api
+      .getPersonProfile(baseUrl, token, selectedId)
+      .then((p) => !gone && setSummary(p.summary))
+      .catch(() => {});
+    return () => {
+      gone = true;
+    };
+  }, [baseUrl, token, selectedId, profileId]);
 
   // A hidden tab measures as zero, which shouldn't replace the real size.
   const measure = (set: (s: { width: number; height: number }) => void) => (e: LayoutChangeEvent) => {
@@ -365,9 +382,13 @@ export default function GenealogyScreen() {
         <ScrollView style={wide ? styles.sidePanel : styles.bottomPanel} contentContainerStyle={styles.panelContent}>
           <Text style={styles.name}>{fullName(person)}</Text>
           {person.title ? <Text style={styles.muted}>{person.title}</Text> : null}
+          {summary ? <Text style={styles.fact}>{summary}</Text> : null}
+          <TouchableOpacity style={styles.primary} onPress={() => setProfileId(person.id)}>
+            <Text style={styles.primaryText}>Open full profile</Text>
+          </TouchableOpacity>
           {person.id !== focusId ? (
-            <TouchableOpacity style={styles.primary} onPress={() => setFocusId(person.id)}>
-              <Text style={styles.primaryText}>Center chart here</Text>
+            <TouchableOpacity style={styles.secondary} onPress={() => setFocusId(person.id)}>
+              <Text style={styles.link}>Center chart here</Text>
             </TouchableOpacity>
           ) : null}
           {factRow("Born", person.birth)}
@@ -435,11 +456,26 @@ export default function GenealogyScreen() {
               <Text style={styles.link}>{busy ? "Working..." : "Replace with a newer file (drops edits)"}</Text>
             </TouchableOpacity>
             <TouchableOpacity onPress={removeTree}>
-              <Text style={styles.danger}>{confirmRemove ? "Tap again to remove your tree" : "Remove tree"}</Text>
+              <Text style={styles.danger}>
+                {confirmRemove ? "Tap again to remove your tree (profiles and files are kept)" : "Remove tree"}
+              </Text>
             </TouchableOpacity>
           </View>
         </ScrollView>
       </View>
+      {profileId && token && tree.people[profileId] ? (
+        <PersonProfile
+          tree={tree}
+          personId={profileId}
+          baseUrl={baseUrl}
+          token={token}
+          onClose={() => setProfileId(null)}
+          onOpenPerson={(id) => {
+            setSelectedId(id);
+            setProfileId(id);
+          }}
+        />
+      ) : null}
     </View>
   );
 }
@@ -459,6 +495,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingVertical: 10,
     marginVertical: 4,
+  },
+  secondary: {
+    alignSelf: "center",
+    borderWidth: 1,
+    borderColor: "#ddd",
+    borderRadius: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
   },
   primaryText: { fontFamily: fonts.semiBold, color: "#fff", fontSize: 15 },
   link: { fontFamily: fonts.medium, color: "#2471a3", fontSize: 14 },

@@ -11,10 +11,12 @@ export interface PanViewProps {
   viewport: { width: number; height: number };
   // Pinching or scrolling the wheel asks to multiply the scale by this.
   onZoom: (factor: number) => void;
+  // Stops dragging from moving the view, so it can be used to draw instead.
+  locked?: boolean;
   children: React.ReactNode;
 }
 
-export default function PanView({ width, height, focusX, focusY, resetKey, viewport, children }: PanViewProps) {
+export default function PanView({ width, height, focusX, focusY, resetKey, viewport, locked, children }: PanViewProps) {
   const down = useRef<ScrollView>(null);
   const across = useRef<ScrollView>(null);
 
@@ -26,8 +28,8 @@ export default function PanView({ width, height, focusX, focusY, resetKey, viewp
   useEffect(recenter, [resetKey, width, height]);
 
   return (
-    <ScrollView ref={down}>
-      <ScrollView ref={across} horizontal contentContainerStyle={styles.holder} onContentSizeChange={recenter}>
+    <ScrollView ref={down} scrollEnabled={!locked}>
+      <ScrollView ref={across} scrollEnabled={!locked} horizontal contentContainerStyle={styles.holder} onContentSizeChange={recenter}>
         {children}
       </ScrollView>
     </ScrollView>

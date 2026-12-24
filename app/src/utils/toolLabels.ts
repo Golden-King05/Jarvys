@@ -60,6 +60,8 @@ const TOOL_LABELS: Record<string, ToolInfo> = {
   search_family_tree: { label: "Your family tree", icon: "🌳", url: "" },
   get_family_ancestors: { label: "Your family tree", icon: "🌳", url: "" },
   edit_family_tree: { label: "Your family tree", icon: "🌳", url: "" },
+  get_person_profile: { label: "Your family tree", icon: "🌳", url: "" },
+  add_life_event: { label: "Your family tree", icon: "🌳", url: "" },
   find_points_by_tag: {
     label: "Your map",
     icon: "📍",

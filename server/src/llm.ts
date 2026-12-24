@@ -1514,7 +1514,7 @@ export async function getAssistantReply(params: ReplyParams): Promise<ChatResult
   const familyFocus = familyTree && isAboutFamily(params.message, previous);
   const result = await replyWithModels(params, familyTree, familyFocus);
   // A model can claim an edit it never made, so say so from what actually ran.
-  if (familyFocus && result.reply && asksForChange(params.message) && !result.toolsUsed.includes("edit_family_tree")) {
+  if (familyFocus && result.reply && asksForChange(params.message) && !result.toolsUsed.some((t) => t === "edit_family_tree" || t === "add_life_event")) {
     result.reply += "\n\n(Note: nothing in your family tree was changed.)";
   }
   return result;

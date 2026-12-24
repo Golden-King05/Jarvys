@@ -3,6 +3,7 @@
 // because using them sends family details to the AI provider.
 import { getFamilyTree, saveFamilyTreeChange } from "./db.js";
 import type { Fact, FamilyTree, Person } from "./gedcom.js";
+import { addLifeEvent, getProfile } from "./profileStore.js";
 import { applyEdits, EditError, editSchema, type TreeEdit } from "./treeEdit.js";
 
 const text = (description: string) => ({ type: "string", description });
@@ -24,6 +25,31 @@ export const FAMILY_TREE_TOOLS = [
         person_id: text("Id from search_family_tree. Omit for the user themselves."),
         generations: { type: "integer", description: "How many generations back, 1 to 5. Default 3." },
       },
+    },
+  },
+  {
+    name: "get_person_profile",
+    description: "Read what the user has written about one relative: their note, life story, timeline and documents.",
+    parameters: {
+      type: "object",
+      properties: { person_id: text("Id from search_family_tree.") },
+      required: ["person_id"],
+    },
+  },
+  {
+    name: "add_life_event",
+    description:
+      "Add a dated event to a relative's timeline, such as a move, a job or military service. Only when the user's own message asks for it.",
+    parameters: {
+      type: "object",
+      properties: {
+        person_id: text("Id from search_family_tree."),
+        title: text("Short heading, like 'Moved to Fort Wayne'."),
+        date: text("Like '5 Mar 1902' or '1902'."),
+        place: text("Where it happened."),
+        details: text("A sentence or two."),
+      },
+      required: ["person_id", "title"],
     },
   },
   {
@@ -69,7 +95,7 @@ export const isAboutFamily = (message: string, previousUserMessage = "") =>
 export const asksForChange = (message: string) => CHANGE_WORDS.test(message);
 
 export const FAMILY_TREE_PROMPT =
-  "The user has given you access to their family tree, even if an earlier reply said otherwise. Never say you changed the tree unless edit_family_tree returned done in this reply. Use search_family_tree and get_family_ancestors for questions about their relatives rather than guessing, and say so if the tree doesn't record something. Change it with edit_family_tree only when the user asks you to, then tell them exactly what you changed and that they can undo it in the Genealogy tab.";
+  "The user has given you access to their family tree, even if an earlier reply said otherwise. Never say you changed the tree unless edit_family_tree returned done in this reply. Use search_family_tree and get_family_ancestors for questions about their relatives rather than guessing, and say so if the tree doesn't record something. get_person_profile reads what they've recorded about someone. Change the tree with edit_family_tree, or add to a timeline with add_life_event, only when the user asks you to, then tell them exactly what you changed and that they can undo it in the Genealogy tab.";
 
 export const isFamilyTreeTool = (name: string) => FAMILY_TREE_TOOLS.some((t) => t.name === name);
 
@@ -144,6 +170,30 @@ export async function runFamilyTreeTool(userId: string, name: string, args: Reco
 
   const target = person(str("person_id"));
   if (!target) return { error: "No person with that id. Search for them first." };
+
+  if (name === "get_person_profile") {
+    const profile = await getProfile(userId, tree, target);
+    return {
+      name: nameOf(target),
+      note: profile.summary,
+      story: profile.story.slice(0, 3000),
+      timeline: profile.timeline.slice(0, 40).map((e) => [e.date, e.title, e.place, e.details].filter(Boolean).join(" | ")),
+      documents: profile.files.map((f) => [f.title, f.date, f.notes || f.description].filter(Boolean).join(" | ")),
+    };
+  }
+
+  if (name === "add_life_event") {
+    const title = str("title")?.slice(0, 200);
+    if (!title) return { error: "A title is needed." };
+    const event = {
+      title,
+      date: (str("date") ?? "").slice(0, 60),
+      place: (str("place") ?? "").slice(0, 200),
+      details: (str("details") ?? "").slice(0, 4000),
+    };
+    const added = await addLifeEvent(userId, target.id, event, "Jarvys");
+    return added ? { done: true, summary: `Added "${title}" to ${nameOf(target)}'s timeline` } : { done: true, note: "It was already there." };
+  }
   const reason = str("reason") ?? "Asked for in chat";
   const action = str("action");
   const role = str("role") === "mother" ? "mother" : str("role") === "father" ? "father" : undefined;
