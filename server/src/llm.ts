@@ -18,7 +18,7 @@ const GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions";
 // of reliably calling the tools we actually define — confirmed against our
 // own search_wikipedia tool. Qwen uses standard tool-call formatting and is
 // one of Groq's own suggested alternatives.
-const GROQ_MODEL = process.env.GROQ_MODEL ?? "qwen/qwen3.6-27b";
+const GROQ_MODEL = process.env.GROQ_MODEL ?? "qwen/qwen3.8-27b";
 
 // Context window for the model above (Groq docs: console.groq.com/docs/models).
 // Override with GROQ_CONTEXT_WINDOW if you change GROQ_MODEL to something else.
@@ -1476,6 +1476,12 @@ async function runGroqPath(params: {
   };
 }
 
+// A provider's error, trimmed for showing in the chat, with no API key in it.
+function shortError(err: unknown): string {
+  const text = err instanceof Error ? err.message : String(err);
+  return text.replace(/AIza[\w-]+|gsk_\w+|key=[^&\s"]+/g, "***").replace(/\s+/g, " ").slice(0, 300);
+}
+
 export async function getAssistantReply(params: {
   userId: string;
   assistantName: string;
@@ -1545,7 +1551,10 @@ export async function getAssistantReply(params: {
         });
         return { ...result, providerNote: "Gemini (your default) was unavailable, so this reply came from Groq instead." };
       } catch (groqErr) {
-        if (!(groqErr instanceof GroqRateLimitError)) throw groqErr;
+        // Say why both failed; the backup's error alone hides the real one.
+        if (!(groqErr instanceof GroqRateLimitError)) {
+          throw new Error(`Gemini failed: ${shortError(err)} Groq backup failed: ${shortError(groqErr)}`);
+        }
         console.error("Groq backup also failed after Gemini:", groqErr);
         throw new Error(
           "Gemini (your default) is unavailable, and Groq — its backup — has also hit its limit right now. Please try again in a moment."
