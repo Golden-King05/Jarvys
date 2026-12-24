@@ -1379,7 +1379,7 @@ async function runGroqPath(params: {
 
   const forceForecastTool = !params.familyFocus && looksLikeForecastRequest(message);
 
-  for (let iteration = 0; iteration < MAX_TOOL_ITERATIONS; iteration++) {
+  for (let iteration = 0; iteration < MAX_TOOL_ITERATIONS + (params.familyFocus ? 3 : 0); iteration++) {
     const res = await fetch(GROQ_API_URL, {
       method: "POST",
       headers: {
@@ -1393,7 +1393,9 @@ async function runGroqPath(params: {
         tool_choice:
           iteration === 0 && forceForecastTool
             ? { type: "function", function: { name: "get_weather_forecast" } }
-            : "auto",
+            : iteration === 0 && params.familyFocus
+              ? "required"
+              : "auto",
         // Qwen3.6 defaults to an extended "thinking" mode that can burn
         // hundreds of output tokens on even a one-line reply — easily
         // enough to trip Groq's free-tier output-tokens-per-minute cap

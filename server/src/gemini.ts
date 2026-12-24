@@ -1007,7 +1007,7 @@ export async function getGeminiReply(params: {
   const forceForecastTool = !params.familyFocus && looksLikeForecastRequest(params.message);
 
   let model = GEMINI_MODEL;
-  for (let iteration = 0; iteration < MAX_TOOL_ITERATIONS; iteration++) {
+  for (let iteration = 0; iteration < MAX_TOOL_ITERATIONS + (params.familyFocus ? 3 : 0); iteration++) {
     const send = () => fetch(`${GEMINI_API_BASE}/${model}:generateContent?key=${apiKey}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1026,7 +1026,9 @@ export async function getGeminiReply(params: {
         ],
         ...(iteration === 0 && forceForecastTool
           ? { toolConfig: { functionCallingConfig: { mode: "ANY", allowedFunctionNames: ["get_weather_forecast"] } } }
-          : {}),
+          : iteration === 0 && params.familyFocus
+            ? { toolConfig: { functionCallingConfig: { mode: "ANY" } } }
+            : {}),
         generationConfig: {
           maxOutputTokens: 4096,
           // gemini-3.x uses thinkingLevel (not the older thinkingBudget,
@@ -1062,11 +1064,11 @@ export async function getGeminiReply(params: {
     }
 
     const parts = data.candidates?.[0]?.content?.parts ?? [];
-    const functionCallPart = parts.find((p) => p.functionCall);
+    const calls = parts.flatMap((p) => (p.functionCall ? [p.functionCall] : []));
     const usage: ChatUsage | null =
       usageTotals.totalTokens > 0 ? { ...usageTotals, contextWindow: GEMINI_CONTEXT_WINDOW_TOKENS } : null;
 
-    if (!functionCallPart?.functionCall) {
+    if (calls.length === 0) {
       const text = parts.find((p) => typeof p.text === "string")?.text;
       const reply = text?.trim() ? text : "(empty response from Gemini)";
       if (!mapData) {
@@ -1090,31 +1092,20 @@ export async function getGeminiReply(params: {
     }
 
     contents.push({ role: "model", parts });
-    const {
-      result,
-      mapData: toolMapData,
-      layerCommand: toolLayerCommand,
-    } = await executeTool(functionCallPart.functionCall, params.userId, calledTools);
-    calledTools.add(functionCallPart.functionCall.name);
-    if (didToolCallFail(functionCallPart.functionCall.name, result)) {
-      toolsFailed.add(functionCallPart.functionCall.name);
-    } else {
-      toolsUsed.add(functionCallPart.functionCall.name);
+    const responses: GeminiPart[] = [];
+    for (const call of calls) {
+      const { result, mapData: toolMapData, layerCommand: toolLayerCommand } = await executeTool(call, params.userId, calledTools);
+      calledTools.add(call.name);
+      if (didToolCallFail(call.name, result)) {
+        toolsFailed.add(call.name);
+      } else {
+        toolsUsed.add(call.name);
+      }
+      if (toolMapData) mapData = toolMapData;
+      if (toolLayerCommand) layerCommand = toolLayerCommand;
+      responses.push({ functionResponse: { name: call.name, ...(call.id ? { id: call.id } : {}), response: result } });
     }
-    if (toolMapData) mapData = toolMapData;
-    if (toolLayerCommand) layerCommand = toolLayerCommand;
-    contents.push({
-      role: "user",
-      parts: [
-        {
-          functionResponse: {
-            name: functionCallPart.functionCall.name,
-            ...(functionCallPart.functionCall.id ? { id: functionCallPart.functionCall.id } : {}),
-            response: result,
-          },
-        },
-      ],
-    });
+    contents.push({ role: "user", parts: responses });
   }
 
   return {
