@@ -12,14 +12,18 @@ import {
 } from "react-native";
 import { api, type FamilyFact, type FamilyTree } from "../api";
 import { useAuth } from "../AuthContext";
-import FanChart, { fanChartSize } from "../components/FanChart";
+import FanChart from "../components/FanChart";
+import PanView from "../components/PanView";
 import { fonts } from "../theme";
 import { factText, fullName, lifespan } from "../utils/familyTree";
+import { buildFanLayout, deepestLine } from "../utils/fanLayout";
 import { pickFileAsBase64 } from "../utils/pickFile";
 
 const MIN_GENERATIONS = 3;
-const MAX_GENERATIONS = 8;
-const ZOOM_STEPS = [0.6, 0.8, 1, 1.3, 1.7, 2.2, 3];
+const ZOOM_STEP = 1.3;
+const MAX_SCALE = 2.5;
+// Browsers, phones especially, struggle to paint a drawing much wider than this.
+const MAX_DRAWN_WIDTH = 16000;
 const WIDE = 800;
 
 export default function GenealogyScreen() {
@@ -31,17 +35,20 @@ export default function GenealogyScreen() {
   const [focusId, setFocusId] = useState("");
   const [selectedId, setSelectedId] = useState("");
   const [chosenGenerations, setGenerations] = useState<number | null>(null);
-  const [zoom, setZoom] = useState(2);
+  // Relative to the scale the chart opens at.
+  const [zoom, setZoom] = useState(1);
+  const [showSpouses, setShowSpouses] = useState(false);
+  const [spouseIndex, setSpouseIndex] = useState(0);
   const [query, setQuery] = useState("");
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
-  const sideways = useRef<ScrollView>(null);
 
   const show = useCallback((next: FamilyTree | null) => {
     setTree(next);
     setFocusId(next?.rootId ?? "");
     setSelectedId(next?.rootId ?? "");
+    setSpouseIndex(0);
   }, []);
 
   const load = useCallback(async () => {
@@ -106,6 +113,7 @@ export default function GenealogyScreen() {
   const goTo = useCallback((id: string) => {
     setFocusId(id);
     setSelectedId(id);
+    setSpouseIndex(0);
     setQuery("");
   }, []);
 
@@ -113,23 +121,46 @@ export default function GenealogyScreen() {
   const selectedRef = useRef(selectedId);
   selectedRef.current = selectedId;
   const pressPerson = useCallback((id: string) => {
-    if (selectedRef.current === id) setFocusId(id);
-    else setSelectedId(id);
+    if (selectedRef.current === id) {
+      setFocusId(id);
+      setSpouseIndex(0);
+    } else setSelectedId(id);
   }, []);
 
   const wide = size.width >= WIDE;
-  const generations = chosenGenerations ?? (wide ? 5 : 3);
-  const chart = fanChartSize(generations);
-  // Fits the whole fan where that stays legible; otherwise it scrolls.
-  const fitScale = viewport.width
-    ? Math.max(0.6, Math.min(viewport.width / chart.width, viewport.height / chart.height, 1.4))
-    : 1;
-  const scale = fitScale * ZOOM_STEPS[zoom];
-  const chartWidth = chart.width * scale;
+  const focus = tree?.people[focusId];
+  const spouses = focus?.spouses ?? [];
+  const spouseId = showSpouses ? spouses[spouseIndex % Math.max(spouses.length, 1)]?.id : undefined;
+  const deepest = useMemo(
+    () => (tree ? Math.max(MIN_GENERATIONS, deepestLine(tree, focusId), deepestLine(tree, spouseId)) : MIN_GENERATIONS),
+    [tree, focusId, spouseId]
+  );
+  // Infinity means "all", whatever that is for the person in the middle.
+  const generations = Math.min(chosenGenerations ?? (wide ? 5 : 3), deepest);
+  const layout = useMemo(
+    () => (tree ? buildFanLayout(tree, focusId, spouseId, generations) : null),
+    [tree, focusId, spouseId, generations]
+  );
 
-  const centerChart = useCallback(() => {
-    sideways.current?.scrollTo({ x: Math.max(0, (chartWidth - viewport.width) / 2), animated: false });
-  }, [chartWidth, viewport.width]);
+  // Opens with the whole fan where that stays legible; otherwise it overflows.
+  let base = 1;
+  let whole = 1;
+  if (layout && viewport.width) {
+    whole = Math.min(viewport.width / layout.width, viewport.height / layout.height);
+    base = Math.max(0.6, Math.min(whole, 1.4));
+  }
+  const largest = layout ? Math.min(MAX_SCALE, MAX_DRAWN_WIDTH / layout.width) : MAX_SCALE;
+  const limit = (scale: number) => Math.min(largest, Math.max(Math.min(whole, base) * 0.8, scale));
+  const scale = limit(base * zoom);
+
+  const zoomLimits = useRef({ base, limit });
+  zoomLimits.current = { base, limit };
+  const zoomBy = useCallback((factor: number) => {
+    const { base, limit } = zoomLimits.current;
+    setZoom((z) => limit(limit(base * z) * factor) / base);
+  }, []);
+
+  useEffect(() => setZoom(1), [focusId, spouseId, generations]);
 
   // A hidden tab measures as zero, which shouldn't replace the real size.
   const measure = (set: (s: { width: number; height: number }) => void) => (e: LayoutChangeEvent) => {
@@ -195,6 +226,17 @@ export default function GenealogyScreen() {
       </Text>
     ) : null;
 
+  const toggle = (label: string, on: boolean, press: () => void) => (
+    <TouchableOpacity onPress={press} style={[styles.toggle, on && styles.toggleOn]} accessibilityState={{ selected: on }}>
+      <Text style={[styles.toggleText, on && styles.toggleTextOn]}>{label}</Text>
+    </TouchableOpacity>
+  );
+
+  const spouse = spouseId ? tree.people[spouseId] : undefined;
+  let spouseNote = "";
+  if (showSpouses && !spouse) spouseNote = `No spouse is listed for ${fullName(focus ?? person)}.`;
+  else if (spouse && !spouse.father && !spouse.mother) spouseNote = `No parents are listed for ${fullName(spouse)}.`;
+
   const stepper = (label: string, value: string, less: () => void, more: () => void, atMin: boolean, atMax: boolean) => (
     <View style={styles.stepper}>
       <Text style={styles.muted}>{label}</Text>
@@ -227,16 +269,24 @@ export default function GenealogyScreen() {
           () => setGenerations(generations - 1),
           () => setGenerations(generations + 1),
           generations <= MIN_GENERATIONS,
-          generations >= MAX_GENERATIONS
+          generations >= deepest
         )}
+        {toggle("All", generations === deepest, () => setGenerations(generations === deepest ? null : Infinity))}
         {stepper(
           "Zoom",
-          `${Math.round(ZOOM_STEPS[zoom] * 100)}%`,
-          () => setZoom(zoom - 1),
-          () => setZoom(zoom + 1),
-          zoom === 0,
-          zoom === ZOOM_STEPS.length - 1
+          `${Math.round((scale / base) * 100)}%`,
+          () => zoomBy(1 / ZOOM_STEP),
+          () => zoomBy(ZOOM_STEP),
+          scale <= limit(0),
+          scale >= largest
         )}
+        {toggle("Fit", Math.abs(scale - whole) < 0.001, () => setZoom(whole / base))}
+        {toggle("Spouses", showSpouses, () => setShowSpouses(!showSpouses))}
+        {spouseId && spouses.length > 1 ? (
+          <TouchableOpacity onPress={() => setSpouseIndex(spouseIndex + 1)}>
+            <Text style={styles.link}>Next spouse</Text>
+          </TouchableOpacity>
+        ) : null}
         {focusId !== tree.rootId ? (
           <TouchableOpacity onPress={() => goTo(tree.rootId)}>
             <Text style={styles.link}>Back to start</Text>
@@ -245,24 +295,29 @@ export default function GenealogyScreen() {
       </View>
 
       <View style={[styles.flex, wide && styles.row]}>
-        <View style={styles.flex} onLayout={measure(setViewport)}>
-          <ScrollView>
-            <ScrollView
-              ref={sideways}
-              horizontal
-              contentContainerStyle={styles.chartHolder}
-              onContentSizeChange={centerChart}
+        <View style={[styles.flex, styles.clip]} onLayout={measure(setViewport)}>
+          {layout ? (
+            <PanView
+              width={layout.width * scale}
+              height={layout.height * scale}
+              focusX={layout.center * scale}
+              focusY={layout.center * scale}
+              resetKey={`${focusId}|${spouseId}|${generations}`}
+              viewport={viewport}
+              onZoom={zoomBy}
             >
               <FanChart
                 tree={tree}
+                layout={layout}
                 focusId={focusId}
-                generations={generations}
+                spouseId={spouseId}
                 selectedId={selectedId}
                 scale={scale}
                 onPressPerson={pressPerson}
               />
-            </ScrollView>
-          </ScrollView>
+            </PanView>
+          ) : null}
+          {spouseNote ? <Text style={styles.note}>{spouseNote}</Text> : null}
           {matches.length > 0 ? (
             <ScrollView style={styles.results} keyboardShouldPersistTaps="handled">
               {matches.map((m) => (
@@ -322,6 +377,7 @@ export default function GenealogyScreen() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  clip: { overflow: "hidden" },
   row: { flexDirection: "row" },
   center: { flex: 1, justifyContent: "center", alignItems: "center", padding: 24, gap: 12 },
   heading: { fontFamily: fonts.semiBold, fontSize: 20 },
@@ -366,7 +422,22 @@ const styles = StyleSheet.create({
   stepper: { flexDirection: "row", alignItems: "center", gap: 4 },
   step: { borderWidth: 1, borderColor: "#ddd", borderRadius: 6, padding: 4 },
   stepValue: { fontFamily: fonts.medium, fontSize: 13, minWidth: 34, textAlign: "center" },
-  chartHolder: { minWidth: "100%", justifyContent: "center" },
+  toggle: { borderWidth: 1, borderColor: "#ddd", borderRadius: 6, paddingHorizontal: 10, paddingVertical: 4 },
+  toggleOn: { backgroundColor: "#000", borderColor: "#000" },
+  toggleText: { fontFamily: fonts.medium, fontSize: 13, color: "#000" },
+  toggleTextOn: { color: "#fff" },
+  note: {
+    position: "absolute",
+    bottom: 6,
+    alignSelf: "center",
+    backgroundColor: "#fff",
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 6,
+    fontFamily: fonts.regular,
+    fontSize: 13,
+    color: "#555",
+  },
   results: {
     position: "absolute",
     top: 0,
@@ -382,7 +453,7 @@ const styles = StyleSheet.create({
   result: { paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: "#f0f0f0" },
   resultName: { fontFamily: fonts.medium, fontSize: 14 },
   sidePanel: { flexGrow: 0, width: 320, borderLeftWidth: 1, borderLeftColor: "#eee" },
-  bottomPanel: { flexGrow: 0, maxHeight: "40%", borderTopWidth: 1, borderTopColor: "#eee" },
+  bottomPanel: { flexGrow: 0, maxHeight: "30%", borderTopWidth: 1, borderTopColor: "#eee" },
   panelContent: { padding: 14, gap: 6 },
   name: { fontFamily: fonts.bold, fontSize: 18 },
   fact: { fontFamily: fonts.regular, fontSize: 14, color: "#222" },

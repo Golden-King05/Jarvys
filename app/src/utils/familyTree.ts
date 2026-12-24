@@ -19,5 +19,7 @@ export function lifespan(person: FamilyPerson): string {
 }
 
 export function factText(fact: FamilyFact): string {
-  return [fact.date, fact.place].filter(Boolean).join(" · ");
+  // Files abbreviate as "abt." or "bef.", which leaves a stray period once spelled out.
+  const date = fact.date?.replace(/\b(about|before|after|estimated|calculated)\./g, "$1");
+  return [date, fact.place].filter(Boolean).join(" · ");
 }

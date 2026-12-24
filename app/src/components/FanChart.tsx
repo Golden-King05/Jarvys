@@ -3,35 +3,26 @@ import Svg, { Circle, G, Path, Text as SvgText } from "react-native-svg";
 import type { FamilyPerson, FamilyTree } from "../api";
 import { fonts } from "../theme";
 import { lifespan } from "../utils/familyTree";
-
-// Ancestors fan out over three quarters of a circle: the father's side on the
-// left, the mother's on the right, the gap at the bottom.
-const SWEEP = 270;
-const START = -SWEEP / 2;
-const CENTER_RADIUS = 58;
-// The inner rings are wide enough for text that follows the curve; beyond them
-// it has to run outward along the spoke, which needs a deeper ring.
-const CURVED_RINGS = 3;
-const PAD = 12;
+import type { FanLayout } from "../utils/fanLayout";
 
 // One hue per grandparent's line, in two shades so neighbouring rings differ.
+// The spouse's half has its own set.
 const LINE_COLORS = [
-  ["#cfe0f5", "#e0ebf9"],
-  ["#d2ecd8", "#e3f4e7"],
-  ["#fbe2c0", "#fdeeda"],
-  ["#ecd6ef", "#f4e7f6"],
+  [
+    ["#cfe0f5", "#e0ebf9"],
+    ["#d2ecd8", "#e3f4e7"],
+    ["#fbe2c0", "#fdeeda"],
+    ["#ecd6ef", "#f4e7f6"],
+  ],
+  [
+    ["#c5ebe8", "#dbf3f1"],
+    ["#f6edb4", "#faf4d2"],
+    ["#f8d3dc", "#fce6eb"],
+    ["#dcdff0", "#eaecf7"],
+  ],
 ];
 const PARENT_COLORS = ["#bcd6f2", "#f4cfc4"];
-
-const radiusAfter = (generation: number) =>
-  CENTER_RADIUS + Math.min(generation, CURVED_RINGS) * 62 + Math.max(0, generation - CURVED_RINGS) * 92;
-
-export function fanChartSize(generations: number) {
-  const radius = radiusAfter(generations);
-  const center = radius + PAD;
-  // The ends of the fan sit 45° below the horizontal.
-  return { width: center * 2, height: center + radius * Math.SQRT1_2 + PAD, center };
-}
+const MIDDLE_COLORS = ["#2c3e50", "#5b3a5e"];
 
 // Degrees clockwise from straight up.
 function pointAt(center: number, radius: number, degrees: number) {
@@ -44,7 +35,8 @@ function sectorPath(center: number, inner: number, outer: number, from: number, 
   const b = pointAt(center, outer, to);
   const c = pointAt(center, inner, to);
   const d = pointAt(center, inner, from);
-  return `M${a.x} ${a.y} A${outer} ${outer} 0 0 1 ${b.x} ${b.y} L${c.x} ${c.y} A${inner} ${inner} 0 0 0 ${d.x} ${d.y} Z`;
+  const large = to - from > 180 ? 1 : 0;
+  return `M${a.x} ${a.y} A${outer} ${outer} 0 ${large} 1 ${b.x} ${b.y} L${c.x} ${c.y} A${inner} ${inner} 0 ${large} 0 ${d.x} ${d.y} Z`;
 }
 
 function fit(text: string, width: number, fontSize: number): string {
@@ -102,120 +94,118 @@ function Label({
 
 interface Props {
   tree: FamilyTree;
+  layout: FanLayout;
   focusId: string;
-  generations: number;
+  spouseId?: string;
   selectedId: string;
   scale: number;
   onPressPerson: (id: string) => void;
 }
 
-function FanChart({ tree, focusId, generations, selectedId, scale, onPressPerson }: Props) {
-  // rows[g][k] is the ancestor in slot k of generation g; bit by bit, k spells
-  // out the path there (0 = father, 1 = mother).
-  const rows = useMemo(() => {
-    const result: (string | undefined)[][] = [[focusId]];
-    for (let g = 1; g <= generations; g++) {
-      result.push(
-        result[g - 1].flatMap((id) => {
-          const person = id ? tree.people[id] : undefined;
-          return [person?.father, person?.mother];
-        })
-      );
-    }
-    return result;
-  }, [tree, focusId, generations]);
-
-  const { width, height, center } = fanChartSize(generations);
-  const focus = tree.people[focusId];
+function FanChart({ tree, layout, focusId, spouseId, selectedId, scale, onPressPerson }: Props) {
+  const { width, height } = layout;
+  // Kept apart from the size, so zooming doesn't redraw hundreds of segments.
+  const drawing = useMemo(() => {
+  const { segments, rings, center } = layout;
+  const middleRadius = rings[0] - 3;
   const outlines: React.ReactNode[] = [];
+
+  // The person in focus fills the middle, or its left half when a spouse has the right.
+  const middle = (spouseId ? [focusId, spouseId] : [focusId]).map((id, side) => {
+    const person = tree.people[id];
+    if (!person) return null;
+    const half = `M${center} ${center - middleRadius} A${middleRadius} ${middleRadius} 0 0 ${side} ${center} ${center + middleRadius} Z`;
+    const x = spouseId ? center + (side === 0 ? -1 : 1) * middleRadius * 0.47 : center;
+    const stroke = id === selectedId ? "#111" : "#fff";
+    return (
+      <G key={side} onPress={() => onPressPerson(id)}>
+        {spouseId ? (
+          <Path d={half} fill={MIDDLE_COLORS[side]} stroke={stroke} strokeWidth={2.5} />
+        ) : (
+          <Circle cx={center} cy={center} r={middleRadius} fill={MIDDLE_COLORS[0]} stroke={stroke} strokeWidth={2.5} />
+        )}
+        <Label
+          lines={labelLines(person, 3)}
+          x={x}
+          y={center}
+          rotation={0}
+          width={spouseId ? middleRadius - 6 : middleRadius * 2 - 8}
+          fontSize={spouseId ? 11 : 12}
+          color="#fff"
+        />
+      </G>
+    );
+  });
+
+  return (
+    <>
+      {segments.map((segment) => {
+        const g = segment.generation;
+        const inner = rings[g - 1];
+        const outer = rings[g];
+        const { from, to } = segment;
+        const d = sectorPath(center, inner, outer, from, to);
+        const person = segment.id ? tree.people[segment.id] : undefined;
+        if (!person) return <Path key={segment.key} d={d} fill="#f6f7f8" stroke="#fff" strokeWidth={1} />;
+
+        const fill =
+          g === 1 ? PARENT_COLORS[segment.role === "father" ? 0 : 1] : LINE_COLORS[segment.side][segment.line][g % 2];
+        const doubtful = tree.people[segment.childId]?.doubts?.some((x) => x.parent === segment.role);
+        if (doubtful) {
+          outlines.push(
+            <Path key={`d${segment.key}`} d={d} fill="none" stroke="#d9730d" strokeWidth={2} strokeDasharray="5 3" />
+          );
+        }
+        if (person.id === selectedId) {
+          outlines.push(<Path key={`s${segment.key}`} d={d} fill="none" stroke="#111" strokeWidth={2.5} />);
+        }
+
+        const mid = (from + to) / 2;
+        const radius = (inner + outer) / 2;
+        const arc = (radius * (to - from) * Math.PI) / 180;
+        const depth = outer - inner;
+        // Text follows the curve where the segment is wider than it is deep,
+        // and otherwise runs outward along the spoke.
+        const curved = arc >= Math.max(depth, 60);
+        const fontSize = g <= 2 ? 12 : g <= 4 ? 11 : 10;
+        const maxLines = Math.floor((curved ? depth - 6 : arc - 2) / (fontSize * 1.15));
+        const at = pointAt(center, radius, mid);
+        // Turned so the text is never upside down.
+        const rotation = curved ? (Math.abs(mid) > 90 ? mid - 180 : mid) : mid >= 0 ? mid - 90 : mid + 90;
+        const moreFrom = pointAt(center, outer + 5, from + (to - from) * 0.2);
+        const moreTo = pointAt(center, outer + 5, from + (to - from) * 0.8);
+
+        return (
+          <G key={segment.key} onPress={() => onPressPerson(person.id)}>
+            <Path d={d} fill={fill} stroke="#fff" strokeWidth={1} />
+            <Label
+              lines={labelLines(person, maxLines)}
+              x={at.x}
+              y={at.y}
+              rotation={rotation}
+              width={curved ? Math.min(arc, 150) - 8 : depth - 8}
+              fontSize={fontSize}
+            />
+            {segment.more ? (
+              <Path
+                d={`M${moreFrom.x} ${moreFrom.y} A${outer + 5} ${outer + 5} 0 0 1 ${moreTo.x} ${moreTo.y}`}
+                stroke="#98a2ad"
+                strokeWidth={3}
+                fill="none"
+              />
+            ) : null}
+          </G>
+        );
+      })}
+      {middle}
+      {outlines}
+    </>
+  );
+  }, [tree, layout, focusId, spouseId, selectedId, onPressPerson]);
 
   return (
     <Svg width={width * scale} height={height * scale} viewBox={`0 0 ${width} ${height}`}>
-      {rows.slice(1).map((row, index) => {
-        const g = index + 1;
-        const inner = radiusAfter(g - 1);
-        const outer = radiusAfter(g);
-        const middle = (inner + outer) / 2;
-        const slot = SWEEP / row.length;
-        const arc = (middle * slot * Math.PI) / 180;
-        const curved = g <= CURVED_RINGS;
-        const fontSize = g <= 2 ? 12 : g <= 4 ? 11 : g <= 6 ? 10 : 8.5;
-        const textWidth = curved ? Math.min(arc, 150) - 8 : outer - inner - 8;
-        const maxLines = Math.floor((curved ? outer - inner - 6 : arc - 2) / (fontSize * 1.15));
-
-        return row.map((id, k) => {
-          const from = START + k * slot;
-          const mid = from + slot / 2;
-          const d = sectorPath(center, inner, outer, from, from + slot);
-          const person = id ? tree.people[id] : undefined;
-          if (!person) return <Path key={`${g}-${k}`} d={d} fill="#f6f7f8" stroke="#fff" strokeWidth={1} />;
-
-          const fill = g === 1 ? PARENT_COLORS[k] : LINE_COLORS[k >> (g - 2)][g % 2];
-          const childId = rows[g - 1][k >> 1];
-          const role = k % 2 === 0 ? "father" : "mother";
-          const doubtful = childId ? tree.people[childId]?.doubts?.some((x) => x.parent === role) : false;
-          if (doubtful) {
-            outlines.push(
-              <Path key={`d${g}-${k}`} d={d} fill="none" stroke="#d9730d" strokeWidth={2} strokeDasharray="5 3" />
-            );
-          }
-          if (person.id === selectedId) {
-            outlines.push(<Path key={`s${g}-${k}`} d={d} fill="none" stroke="#111" strokeWidth={2.5} />);
-          }
-
-          const at = pointAt(center, middle, mid);
-          // Turned so the text is never upside down.
-          const rotation = curved ? (Math.abs(mid) > 90 ? mid - 180 : mid) : mid >= 0 ? mid - 90 : mid + 90;
-          const more = g === generations && (person.father || person.mother);
-          const moreFrom = pointAt(center, outer + 5, from + slot * 0.2);
-          const moreTo = pointAt(center, outer + 5, from + slot * 0.8);
-
-          return (
-            <G key={`${g}-${k}`} onPress={() => onPressPerson(person.id)}>
-              <Path d={d} fill={fill} stroke="#fff" strokeWidth={1} />
-              <Label
-                lines={labelLines(person, maxLines)}
-                x={at.x}
-                y={at.y}
-                rotation={rotation}
-                width={textWidth}
-                fontSize={fontSize}
-              />
-              {more ? (
-                <Path
-                  d={`M${moreFrom.x} ${moreFrom.y} A${outer + 5} ${outer + 5} 0 0 1 ${moreTo.x} ${moreTo.y}`}
-                  stroke="#98a2ad"
-                  strokeWidth={3}
-                  fill="none"
-                />
-              ) : null}
-            </G>
-          );
-        });
-      })}
-
-      {focus ? (
-        <G onPress={() => onPressPerson(focus.id)}>
-          <Circle
-            cx={center}
-            cy={center}
-            r={CENTER_RADIUS - 3}
-            fill="#2c3e50"
-            stroke={focus.id === selectedId ? "#111" : "#fff"}
-            strokeWidth={2.5}
-          />
-          <Label
-            lines={labelLines(focus, 3)}
-            x={center}
-            y={center}
-            rotation={0}
-            width={CENTER_RADIUS * 2 - 14}
-            fontSize={12}
-            color="#fff"
-          />
-        </G>
-      ) : null}
-      {outlines}
+      {drawing}
     </Svg>
   );
 }
