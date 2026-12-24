@@ -10,7 +10,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import { api, type FamilyFact, type FamilyTree } from "../api";
+import { api, type FamilyFact, type FamilyTree, type FamilyTreeView } from "../api";
 import { useAuth } from "../AuthContext";
 import FanChart from "../components/FanChart";
 import PanView from "../components/PanView";
@@ -25,6 +25,8 @@ const MAX_SCALE = 2.5;
 // Browsers, phones especially, struggle to paint a drawing much wider than this.
 const MAX_DRAWN_WIDTH = 16000;
 const WIDE = 800;
+// The account Claude signs in with when the owner turns its access on.
+const HELPER_EMAIL = "claude-test@example.com";
 
 export default function GenealogyScreen() {
   const { baseUrl, token } = useAuth();
@@ -37,6 +39,11 @@ export default function GenealogyScreen() {
   const [chosenGenerations, setGenerations] = useState<number | null>(null);
   // Relative to the scale the chart opens at.
   const [zoom, setZoom] = useState(1);
+  const [access, setAccess] = useState<Pick<FamilyTreeView, "helperEmail" | "jarvysAccess" | "changes">>({
+    helperEmail: null,
+    jarvysAccess: false,
+    changes: [],
+  });
   const [showSpouses, setShowSpouses] = useState(false);
   const [spouseIndex, setSpouseIndex] = useState(0);
   const [query, setQuery] = useState("");
@@ -51,18 +58,28 @@ export default function GenealogyScreen() {
     setSpouseIndex(0);
   }, []);
 
+  // Applies a change that leaves you looking at the same person.
+  const apply = useCallback((view: FamilyTreeView) => {
+    setTree(view.tree);
+    // Undoing an added person can remove whoever was in the middle.
+    setFocusId((id) => (view.tree?.people[id] ? id : (view.tree?.rootId ?? "")));
+    setAccess({ helperEmail: view.helperEmail, jarvysAccess: view.jarvysAccess, changes: view.changes });
+  }, []);
+
   const load = useCallback(async () => {
     if (!token) return;
     setLoading(true);
     setError(null);
     try {
-      show((await api.getFamilyTree(baseUrl, token)).tree);
+      const view = await api.getFamilyTree(baseUrl, token);
+      show(view.tree);
+      apply(view);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't load your family tree.");
     } finally {
       setLoading(false);
     }
-  }, [baseUrl, token, show]);
+  }, [baseUrl, token, show, apply]);
 
   useEffect(() => {
     load();
@@ -75,9 +92,24 @@ export default function GenealogyScreen() {
       const fileBase64 = await pickFileAsBase64();
       if (fileBase64 === null) return;
       setBusy(true);
-      show((await api.importFamilyTree(baseUrl, token, fileBase64)).tree);
+      const view = await api.importFamilyTree(baseUrl, token, fileBase64);
+      show(view.tree);
+      apply(view);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't import that file.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function run(action: (token: string) => Promise<FamilyTreeView>) {
+    if (!token) return;
+    setError(null);
+    setBusy(true);
+    try {
+      apply(await action(token));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "That didn't work.");
     } finally {
       setBusy(false);
     }
@@ -361,9 +393,46 @@ export default function GenealogyScreen() {
 
           <View style={styles.footer}>
             {error ? <Text style={styles.error}>{error}</Text> : null}
+            <Text style={styles.sectionLabel}>Claude's access</Text>
+            <Text style={styles.muted}>
+              {access.helperEmail ? "Claude can view and edit this tree." : "Off. Only you can see this tree."}
+            </Text>
+            {toggle(access.helperEmail ? "Turn off Claude's access" : "Let Claude view and edit", false, () =>
+              run((t) => api.setFamilyTreeHelper(baseUrl, t, access.helperEmail ? null : HELPER_EMAIL))
+            )}
+            <Text style={styles.sectionLabel}>Jarvys's access</Text>
+            <Text style={styles.muted}>
+              {access.jarvysAccess
+                ? "Jarvys can view and edit this tree from Chat."
+                : "Off. Turning it on sends the family details you ask about to the AI service behind Jarvys; free plans may keep them."}
+            </Text>
+            {toggle(access.jarvysAccess ? "Turn off Jarvys's access" : "Let Jarvys view and edit", false, () =>
+              run((t) => api.setJarvysTreeAccess(baseUrl, t, !access.jarvysAccess))
+            )}
+            {access.changes.length > 0 ? (
+              <View style={styles.section}>
+                <Text style={styles.sectionLabel}>Recent changes</Text>
+                {access.changes.map((change, i) => (
+                  <View key={change.id} style={styles.relative}>
+                    <Text style={styles.fact}>
+                      {change.author}: {change.summary}
+                    </Text>
+                    <Text style={styles.muted}>Why: {change.reason}</Text>
+                    {i === 0 ? (
+                      <TouchableOpacity onPress={() => run((t) => api.undoFamilyTreeChange(baseUrl, t))} disabled={busy}>
+                        <Text style={styles.link}>Undo this change</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+                ))}
+              </View>
+            ) : null}
             <Text style={styles.muted}>{Object.keys(tree.people).length.toLocaleString()} people in your tree</Text>
+            <TouchableOpacity onPress={() => run((t) => api.getFamilyTree(baseUrl, t))} disabled={busy}>
+              <Text style={styles.link}>Refresh tree</Text>
+            </TouchableOpacity>
             <TouchableOpacity onPress={importFile} disabled={busy}>
-              <Text style={styles.link}>{busy ? "Importing..." : "Replace with a newer file"}</Text>
+              <Text style={styles.link}>{busy ? "Working..." : "Replace with a newer file (drops edits)"}</Text>
             </TouchableOpacity>
             <TouchableOpacity onPress={removeTree}>
               <Text style={styles.danger}>{confirmRemove ? "Tap again to remove your tree" : "Remove tree"}</Text>

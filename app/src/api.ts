@@ -329,6 +329,21 @@ export interface FamilyTree {
   people: Record<string, FamilyPerson>;
 }
 
+export interface FamilyTreeChange {
+  id: number;
+  author: string;
+  summary: string;
+  reason: string;
+  createdAt: string;
+}
+
+export interface FamilyTreeView {
+  tree: FamilyTree | null;
+  helperEmail: string | null;
+  jarvysAccess: boolean;
+  changes: FamilyTreeChange[];
+}
+
 async function request<T>(
   baseUrl: string,
   path: string,
@@ -655,11 +670,19 @@ export const api = {
       body: { barcode },
     }),
 
-  getFamilyTree: (baseUrl: string, token: string) =>
-    request<{ tree: FamilyTree | null }>(baseUrl, "/genealogy", { token }),
+  getFamilyTree: (baseUrl: string, token: string) => request<FamilyTreeView>(baseUrl, "/genealogy", { token }),
 
   importFamilyTree: (baseUrl: string, token: string, fileBase64: string) =>
-    request<{ tree: FamilyTree }>(baseUrl, "/genealogy", { method: "PUT", token, body: { fileBase64 } }),
+    request<FamilyTreeView>(baseUrl, "/genealogy", { method: "PUT", token, body: { fileBase64 } }),
+
+  setFamilyTreeHelper: (baseUrl: string, token: string, email: string | null) =>
+    request<FamilyTreeView>(baseUrl, "/genealogy/helper", { method: "PUT", token, body: { email } }),
+
+  setJarvysTreeAccess: (baseUrl: string, token: string, enabled: boolean) =>
+    request<FamilyTreeView>(baseUrl, "/genealogy/jarvys", { method: "PUT", token, body: { enabled } }),
+
+  undoFamilyTreeChange: (baseUrl: string, token: string) =>
+    request<FamilyTreeView>(baseUrl, "/genealogy/undo", { method: "POST", token }),
 
   deleteFamilyTree: (baseUrl: string, token: string) =>
     request<{ ok: boolean }>(baseUrl, "/genealogy", { method: "DELETE", token }),

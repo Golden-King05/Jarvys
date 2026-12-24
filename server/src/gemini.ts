@@ -6,6 +6,7 @@ import { calculateDistance, categoryIcon, findPlaces, geocode, geocodeArea } fro
 import { didToolCallFail, type ChatResult, type ChatTurn, type ChatUsage, type DailyRateLimit, type LayerCommand, type MapData } from "./llm.js";
 import { getActiveAlerts, getNwsForecast } from "./nws.js";
 import { getPointTagReference } from "./pointTags.js";
+import { FAMILY_TREE_TOOLS, isFamilyTreeTool, runFamilyTreeTool } from "./treeTools.js";
 import { extractRegionsFromText, findRegions, getAllRegions, type RegionType } from "./regions.js";
 import { getConditions, getForecast } from "./weather.js";
 import { searchWeb } from "./websearch.js";
@@ -471,6 +472,10 @@ async function executeTool(
   groundedTools: ReadonlySet<string>
 ): Promise<{ result: unknown; mapData: MapData | null; layerCommand?: LayerCommand | null }> {
   const args = call.args ?? {};
+
+  if (isFamilyTreeTool(call.name)) {
+    return { result: await runFamilyTreeTool(userId, call.name, args), mapData: null };
+  }
 
   if (call.name === "search_wikipedia") {
     const query = args.query;
@@ -957,6 +962,7 @@ export async function getGeminiReply(params: {
   history: ChatTurn[];
   droppedMessages: number;
   thinking: boolean;
+  familyTree: boolean;
 }): Promise<ChatResult> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
@@ -1004,7 +1010,14 @@ export async function getGeminiReply(params: {
       body: JSON.stringify({
         contents,
         systemInstruction: { parts: [{ text: params.systemPrompt }] },
-        tools: [SEARCH_WIKIPEDIA_TOOL],
+        tools: [
+          {
+            functionDeclarations: [
+              ...SEARCH_WIKIPEDIA_TOOL.functionDeclarations,
+              ...(params.familyTree ? FAMILY_TREE_TOOLS : []),
+            ],
+          },
+        ],
         ...(iteration === 0 && forceForecastTool
           ? { toolConfig: { functionCallingConfig: { mode: "ANY", allowedFunctionNames: ["get_weather_forecast"] } } }
           : {}),

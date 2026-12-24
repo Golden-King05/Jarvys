@@ -4,6 +4,7 @@ import { findMapPointsByName, findMapPointsByTag, getDistinctTagKeys, type Point
 import { flightToMapPoint, getFlightsInBoundingBox } from "./flights.js";
 import { calculateDistance, categoryIcon, findPlaces, geocode, geocodeArea } from "./geo.js";
 import { getGeminiReply, verifyRegionStatuses } from "./gemini.js";
+import { FAMILY_TREE_PROMPT, FAMILY_TREE_TOOLS, hasFamilyTreeAccess, isFamilyTreeTool, runFamilyTreeTool } from "./treeTools.js";
 import { getActiveAlerts, getNwsForecast } from "./nws.js";
 import { getPointTagReference } from "./pointTags.js";
 import { extractRegionsFromText, findRegions, type RegionType } from "./regions.js";
@@ -1051,6 +1052,10 @@ async function executeTool(
     };
   }
 
+  if (isFamilyTreeTool(name)) {
+    return { result: await runFamilyTreeTool(userId, name, args), mapData: null };
+  }
+
   if (name === "find_saved_point") {
     if (typeof args.query !== "string" || !args.query) {
       return { result: { error: "Missing required 'query' argument" }, mapData: null };
@@ -1268,14 +1273,15 @@ function trimHistoryForGroq(
   history: ChatTurn[],
   droppedMessages: number,
   systemPrompt: string,
-  message: string
+  message: string,
+  toolsTokens: number
 ): { history: ChatTurn[]; droppedMessages: number } {
   let trimmed = history;
   let dropped = droppedMessages;
 
   function estimateTotal(h: ChatTurn[]): number {
     return (
-      GROQ_TOOLS_TOKEN_ESTIMATE +
+      toolsTokens +
       estimateTokens(systemPrompt) +
       estimateTokens(message) +
       h.reduce((sum, turn) => sum + estimateTokens(turn.content), 0)
@@ -1297,13 +1303,17 @@ async function runGroqPath(params: {
   history: ChatTurn[];
   droppedMessages: number;
   offerThinkingTool: boolean;
+  familyTree: boolean;
 }): Promise<ChatResult> {
   const { apiKey, userId, systemPrompt, message, offerThinkingTool } = params;
+  const familyTools = params.familyTree ? FAMILY_TREE_TOOLS.map((f) => ({ type: "function", function: f })) : [];
+  const tools = [...GROQ_TOOLS, ...familyTools];
   const { history, droppedMessages } = trimHistoryForGroq(
     params.history,
     params.droppedMessages,
     systemPrompt,
-    message
+    message,
+    GROQ_TOOLS_TOKEN_ESTIMATE + (familyTools.length ? estimateTokens(JSON.stringify(familyTools)) : 0)
   );
 
   // Ask a narrow yes/no question up front rather than hoping the model
@@ -1367,7 +1377,7 @@ async function runGroqPath(params: {
       body: JSON.stringify({
         model: GROQ_MODEL,
         messages,
-        tools: GROQ_TOOLS,
+        tools,
         tool_choice:
           iteration === 0 && forceForecastTool
             ? { type: "function", function: { name: "get_weather_forecast" } }
@@ -1497,7 +1507,10 @@ export async function getAssistantReply(params: {
   const groqKey = process.env.GROQ_API_KEY;
   const preferred = params.preferredProvider ?? "groq";
 
-  const systemPrompt = buildSystemPrompt(params.assistantName, params.instructions);
+  const familyTree = await hasFamilyTreeAccess(params.userId);
+  const systemPrompt = [buildSystemPrompt(params.assistantName, params.instructions), familyTree ? FAMILY_TREE_PROMPT : null]
+    .filter(Boolean)
+    .join(" ");
   const { history, droppedMessages } = trimHistory(params.history, systemPrompt, params.message);
 
   // The user already approved deep thinking (a prior call's checkDifficulty
@@ -1511,6 +1524,7 @@ export async function getAssistantReply(params: {
       history,
       droppedMessages,
       thinking: true,
+      familyTree,
     });
     return { ...result, provider: "gemini", providerNote: null };
   }
@@ -1524,6 +1538,7 @@ export async function getAssistantReply(params: {
         history,
         droppedMessages,
         thinking: false,
+        familyTree,
       });
       return { ...result, provider: "gemini", providerNote: null };
     } catch (err) {
@@ -1548,6 +1563,7 @@ export async function getAssistantReply(params: {
           history,
           droppedMessages,
           offerThinkingTool: false,
+          familyTree,
         });
         return { ...result, providerNote: "Gemini (your default) was unavailable, so this reply came from Groq instead." };
       } catch (groqErr) {
@@ -1580,6 +1596,7 @@ export async function getAssistantReply(params: {
       history,
       droppedMessages,
       offerThinkingTool: !params.forceReasoningEffort,
+      familyTree,
     });
   } catch (err) {
     if (!(err instanceof GroqRateLimitError)) {
@@ -1598,6 +1615,7 @@ export async function getAssistantReply(params: {
         history,
         droppedMessages,
         thinking: false,
+        familyTree,
       });
       return {
         ...result,

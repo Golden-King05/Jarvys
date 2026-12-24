@@ -57,6 +57,9 @@ const TOOL_LABELS: Record<string, ToolInfo> = {
     icon: "📍",
     url: "",
   },
+  search_family_tree: { label: "Your family tree", icon: "🌳", url: "" },
+  get_family_ancestors: { label: "Your family tree", icon: "🌳", url: "" },
+  edit_family_tree: { label: "Your family tree", icon: "🌳", url: "" },
   find_points_by_tag: {
     label: "Your map",
     icon: "📍",

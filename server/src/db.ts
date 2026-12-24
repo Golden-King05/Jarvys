@@ -32,6 +32,16 @@ await db.executeMultiple(`
     imported_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 
+  CREATE TABLE IF NOT EXISTS family_tree_changes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    author TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    before_json TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
   CREATE TABLE IF NOT EXISTS assistant_settings (
     user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     assistant_name TEXT NOT NULL DEFAULT 'Jarvys',
@@ -152,6 +162,20 @@ for (const column of ["map_data_json", "tools_used_json", "tools_failed_json"]) 
 // Bumped on a password change, which invalidates every token signed before it.
 try {
   await db.execute("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0");
+} catch (err) {
+  if (!(err instanceof Error) || !/duplicate column/i.test(err.message)) throw err;
+}
+
+// The one other account the owner lets view and edit their tree.
+try {
+  await db.execute("ALTER TABLE family_trees ADD COLUMN helper_id TEXT");
+} catch (err) {
+  if (!(err instanceof Error) || !/duplicate column/i.test(err.message)) throw err;
+}
+
+// Whether the in-app assistant may view and edit the tree.
+try {
+  await db.execute("ALTER TABLE family_trees ADD COLUMN jarvys_access INTEGER NOT NULL DEFAULT 0");
 } catch (err) {
   if (!(err instanceof Error) || !/duplicate column/i.test(err.message)) throw err;
 }
@@ -868,19 +892,112 @@ export async function deleteInventoryItem(userId: string, id: string): Promise<b
   return result.rowsAffected > 0;
 }
 
-export async function getFamilyTreeJson(userId: string): Promise<string | null> {
-  const result = await db.execute({ sql: "SELECT data_json FROM family_trees WHERE user_id = ?", args: [userId] });
-  return result.rows[0] ? String(result.rows[0].data_json) : null;
-}
-
-export async function saveFamilyTreeJson(userId: string, json: string): Promise<void> {
-  await db.execute({
-    sql: `INSERT INTO family_trees (user_id, data_json) VALUES (?, ?)
-          ON CONFLICT(user_id) DO UPDATE SET data_json = excluded.data_json, imported_at = datetime('now')`,
-    args: [userId, json],
+export async function getFamilyTree(ownerId: string): Promise<{ json: string; helperEmail: string | null; jarvysAccess: boolean } | null> {
+  const result = await db.execute({
+    sql: `SELECT family_trees.data_json, family_trees.jarvys_access, users.email AS helper_email FROM family_trees
+          LEFT JOIN users ON users.id = family_trees.helper_id WHERE family_trees.user_id = ?`,
+    args: [ownerId],
   });
+  const row = result.rows[0];
+  if (!row) return null;
+  return {
+    json: String(row.data_json),
+    helperEmail: row.helper_email ? String(row.helper_email) : null,
+    jarvysAccess: Number(row.jarvys_access) === 1,
+  };
 }
 
-export async function deleteFamilyTree(userId: string): Promise<void> {
-  await db.execute({ sql: "DELETE FROM family_trees WHERE user_id = ?", args: [userId] });
+export async function setJarvysTreeAccess(ownerId: string, enabled: boolean): Promise<void> {
+  await db.execute({ sql: "UPDATE family_trees SET jarvys_access = ? WHERE user_id = ?", args: [enabled ? 1 : 0, ownerId] });
+}
+
+// A new file replaces the tree, so the undo history no longer applies.
+export async function importFamilyTreeJson(ownerId: string, json: string): Promise<void> {
+  await db.batch(
+    [
+      {
+        sql: `INSERT INTO family_trees (user_id, data_json) VALUES (?, ?)
+              ON CONFLICT(user_id) DO UPDATE SET data_json = excluded.data_json, imported_at = datetime('now')`,
+        args: [ownerId, json],
+      },
+      { sql: "DELETE FROM family_tree_changes WHERE owner_id = ?", args: [ownerId] },
+    ],
+    "write"
+  );
+}
+
+export async function deleteFamilyTree(ownerId: string): Promise<void> {
+  await db.batch(
+    [
+      { sql: "DELETE FROM family_trees WHERE user_id = ?", args: [ownerId] },
+      { sql: "DELETE FROM family_tree_changes WHERE owner_id = ?", args: [ownerId] },
+    ],
+    "write"
+  );
+}
+
+export async function setFamilyTreeHelper(ownerId: string, email: string | null): Promise<boolean> {
+  let helperId: string | null = null;
+  if (email) {
+    const found = await db.execute({ sql: "SELECT id FROM users WHERE email = ? AND id != ?", args: [email, ownerId] });
+    if (!found.rows[0]) return false;
+    helperId = String(found.rows[0].id);
+  }
+  await db.execute({ sql: "UPDATE family_trees SET helper_id = ? WHERE user_id = ?", args: [helperId, ownerId] });
+  return true;
+}
+
+export async function getSharedTreeOwners(helperId: string): Promise<string[]> {
+  const result = await db.execute({ sql: "SELECT user_id FROM family_trees WHERE helper_id = ?", args: [helperId] });
+  return result.rows.map((row) => String(row.user_id));
+}
+
+export async function getFamilyTreeChanges(ownerId: string) {
+  const result = await db.execute({
+    sql: "SELECT id, author, summary, reason, created_at FROM family_tree_changes WHERE owner_id = ? ORDER BY id DESC LIMIT 30",
+    args: [ownerId],
+  });
+  return result.rows.map((row) => ({
+    id: Number(row.id),
+    author: String(row.author),
+    summary: String(row.summary),
+    reason: String(row.reason),
+    createdAt: String(row.created_at),
+  }));
+}
+
+export async function saveFamilyTreeChange(
+  ownerId: string,
+  json: string,
+  change: { author: "Claude" | "Jarvys"; summary: string; reason: string; beforeJson: string }
+): Promise<void> {
+  await db.batch(
+    [
+      { sql: "UPDATE family_trees SET data_json = ? WHERE user_id = ?", args: [json, ownerId] },
+      {
+        sql: "INSERT INTO family_tree_changes (owner_id, author, summary, reason, before_json) VALUES (?, ?, ?, ?, ?)",
+        args: [ownerId, change.author, change.summary, change.reason, change.beforeJson],
+      },
+    ],
+    "write"
+  );
+}
+
+export async function getLastFamilyTreeChange(ownerId: string): Promise<{ id: number; beforeJson: string } | null> {
+  const result = await db.execute({
+    sql: "SELECT id, before_json FROM family_tree_changes WHERE owner_id = ? ORDER BY id DESC LIMIT 1",
+    args: [ownerId],
+  });
+  const row = result.rows[0];
+  return row ? { id: Number(row.id), beforeJson: String(row.before_json) } : null;
+}
+
+export async function revertFamilyTreeChange(ownerId: string, changeId: number, json: string): Promise<void> {
+  await db.batch(
+    [
+      { sql: "UPDATE family_trees SET data_json = ? WHERE user_id = ?", args: [json, ownerId] },
+      { sql: "DELETE FROM family_tree_changes WHERE id = ? AND owner_id = ?", args: [changeId, ownerId] },
+    ],
+    "write"
+  );
 }

@@ -164,7 +164,7 @@ function toPerson(record: Line): Person {
   };
 }
 
-function findDoubts(person: Person, people: Map<string, Person>): Person["doubts"] {
+export function findDoubts(person: Person, people: Map<string, Person>): Person["doubts"] {
   const born = yearOf(person.birth);
   if (born === undefined) return undefined;
   const who = person.given.split(" ")[0] || "this person";
