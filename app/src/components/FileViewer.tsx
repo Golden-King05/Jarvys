@@ -14,6 +14,7 @@ import {
 import { api, type FamilyFile, type FamilyTree } from "../api";
 import { fonts } from "../theme";
 import { fullName, lifespan } from "../utils/familyTree";
+import { pickUpload } from "../utils/pickUpload";
 import PanView from "./PanView";
 import { Button, Field, ui } from "./ui";
 
@@ -66,6 +67,9 @@ export default function FileViewer({ tree, personId, fileId, baseUrl, token, onC
   const [editing, setEditing] = useState<{ title: string; date: string; description: string; kind: FamilyFile["kind"] } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const [adding, setAdding] = useState("");
+  const [confirmPage, setConfirmPage] = useState(false);
   const start = useRef({ x: 0, y: 0, pageX: 0, pageY: 0 });
 
   const attempt = useCallback(async (action: () => Promise<void>) => {
@@ -78,17 +82,43 @@ export default function FileViewer({ tree, personId, fileId, baseUrl, token, onC
   }, []);
 
   const load = useCallback(
-    () => attempt(async () => setFile(await api.getFamilyFile(baseUrl, token, fileId))),
-    [attempt, baseUrl, token, fileId]
+    () => attempt(async () => setFile(await api.getFamilyFile(baseUrl, token, fileId, page))),
+    [attempt, baseUrl, token, fileId, page]
   );
 
   useEffect(() => {
     load();
   }, [load]);
 
+  // Turning the page drops anything half-marked on the last one.
+  const turnTo = (n: number) => {
+    setPage(n);
+    setDrawing(false);
+    setDraft(null);
+    setMarking(null);
+    setConfirmPage(false);
+  };
+  const turning = Boolean(file) && file!.page !== page;
+
+  const addPages = () =>
+    attempt(async () => {
+      const pages = await pickUpload(true);
+      if (!pages.length) return;
+      try {
+        for (const [i, p] of pages.entries()) {
+          setAdding(`Adding page ${i + 1} of ${pages.length}...`);
+          await api.addFamilyPage(baseUrl, token, fileId, { fileBase64: p.fileBase64, thumb: p.thumb });
+        }
+      } finally {
+        setAdding("");
+        await load();
+      }
+    });
+
   const isImage = file ? file.mime.startsWith("image/") : false;
   const uri = isImage ? file!.dataUri : "";
   useEffect(() => {
+    setNatural({ width: 0, height: 0 });
     if (uri) Image.getSize(uri, (width, height) => setNatural({ width, height }));
   }, [uri]);
 
@@ -121,7 +151,7 @@ export default function FileViewer({ tree, personId, fileId, baseUrl, token, onC
 
   const saveMark = () =>
     attempt(async () => {
-      setFile(await api.addHighlight(baseUrl, token, fileId, { ...marking!, personId: who, note: note.trim() }));
+      setFile(await api.addHighlight(baseUrl, token, fileId, { ...marking!, page: file!.page, personId: who, note: note.trim() }));
       setMarking(null);
       setNote("");
       setQuery("");
@@ -145,6 +175,16 @@ export default function FileViewer({ tree, personId, fileId, baseUrl, token, onC
         <ActivityIndicator style={styles.pad} />
       ) : (
         <>
+          {file.pages > 1 ? (
+            <View style={styles.bar}>
+              <Button quiet label="‹" disabled={(turning && !error) || page <= 1} onPress={() => turnTo(page - 1)} />
+              <Text style={ui.body}>
+                Page {page} of {file.pages}
+              </Text>
+              <Button quiet label="›" disabled={(turning && !error) || page >= file.pages} onPress={() => turnTo(page + 1)} />
+              {turning ? <ActivityIndicator /> : null}
+            </View>
+          ) : null}
           {isImage ? (
             <>
               <View style={styles.bar}>
@@ -175,14 +215,14 @@ export default function FileViewer({ tree, personId, fileId, baseUrl, token, onC
                     height={height}
                     focusX={width / 2}
                     focusY={viewport.height / 2}
-                    resetKey={String(fileId)}
+                    resetKey={`${fileId}-${file.page}`}
                     viewport={viewport}
                     onZoom={zoomBy}
                     locked={drawing}
                   >
                     <View style={{ width, height }}>
                       <Image source={{ uri }} style={{ width, height }} />
-                      {file.highlights.map((h) => (
+                      {file.highlights.filter((h) => h.page === file.page).map((h) => (
                         <TouchableOpacity
                           key={h.id}
                           accessibilityLabel={`Highlight: ${nameOf(h.personId)}`}
@@ -255,12 +295,21 @@ export default function FileViewer({ tree, personId, fileId, baseUrl, token, onC
             ) : null}
             {file.highlights.length ? <Text style={styles.section}>Named on this</Text> : null}
             {file.highlights.map((h) => (
-              <TouchableOpacity key={h.id} onPress={() => setSelected(h.id)} style={[styles.row, selected === h.id && styles.rowOn]}>
+              <TouchableOpacity
+                key={h.id}
+                onPress={() => {
+                  if (h.page !== page) turnTo(h.page);
+                  setSelected(h.id);
+                }}
+                style={[styles.row, selected === h.id && styles.rowOn]}
+              >
                 <TouchableOpacity onPress={() => onOpenPerson(h.personId)}>
                   <Text style={ui.link}>{nameOf(h.personId)}</Text>
                 </TouchableOpacity>
                 {h.note ? <Text style={ui.body}>{h.note}</Text> : null}
-                <Text style={ui.muted}>Marked by {h.author === "You" ? "you" : h.author}</Text>
+                <Text style={ui.muted}>
+                  {file.pages > 1 ? `Page ${h.page} · ` : ""}Marked by {h.author === "You" ? "you" : h.author}
+                </Text>
                 {selected === h.id ? (
                   <TouchableOpacity
                     onPress={() =>
@@ -300,7 +349,8 @@ export default function FileViewer({ tree, personId, fileId, baseUrl, token, onC
                     disabled={!editing.title.trim()}
                     onPress={() =>
                       attempt(async () => {
-                        setFile(await api.updateFamilyFile(baseUrl, token, fileId, editing));
+                        await api.updateFamilyFile(baseUrl, token, fileId, editing);
+                        await load();
                         setEditing(null);
                       })
                     }
@@ -319,6 +369,27 @@ export default function FileViewer({ tree, personId, fileId, baseUrl, token, onC
                   >
                     <Text style={ui.link}>Edit details</Text>
                   </TouchableOpacity>
+                  {file.kind === "document" ? (
+                    <TouchableOpacity disabled={Boolean(adding)} onPress={addPages}>
+                      <Text style={ui.link}>{adding || "Add pages"}</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                  {file.pages > 1 ? (
+                    <TouchableOpacity
+                      disabled={turning}
+                      onPress={() => {
+                        if (!confirmPage) return setConfirmPage(true);
+                        attempt(async () => {
+                          const next = await api.deleteFamilyPage(baseUrl, token, fileId, file.page);
+                          setConfirmPage(false);
+                          setFile(next);
+                          setPage(next.page);
+                        });
+                      }}
+                    >
+                      <Text style={ui.danger}>{confirmPage ? "Tap again to remove this page" : "Remove page"}</Text>
+                    </TouchableOpacity>
+                  ) : null}
                   <TouchableOpacity
                     onPress={() => {
                       if (!confirmDelete) return setConfirmDelete(true);
@@ -346,11 +417,11 @@ const styles = StyleSheet.create({
   titles: { flex: 1 },
   title: { fontFamily: fonts.semiBold, fontSize: 16 },
   pad: { padding: 14, gap: 8 },
-  bar: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10, paddingHorizontal: 12, paddingVertical: 6 },
+  bar: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10, paddingHorizontal: 12, paddingVertical: 4 },
   stage: { flex: 1, overflow: "hidden", backgroundColor: "#f4f4f4" },
   mark: { position: "absolute", backgroundColor: "rgba(255, 214, 0, 0.28)", borderWidth: 1, borderColor: "rgba(180, 140, 0, 0.8)" },
   markOn: { borderWidth: 3, borderColor: "#d35400" },
-  info: { flexGrow: 0, maxHeight: "40%", borderTopWidth: 1, borderTopColor: "#eee" },
+  info: { flexGrow: 0, maxHeight: "34%", borderTopWidth: 1, borderTopColor: "#eee" },
   infoContent: { padding: 14, gap: 8 },
   form: { gap: 8 },
   section: { fontFamily: fonts.semiBold, fontSize: 12, color: "#999", textTransform: "uppercase" },

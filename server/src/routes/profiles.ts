@@ -10,6 +10,7 @@ import { addLifeEvent, findPerson, getProfile, restoreProfileText, saveProfileTe
 export const profilesRouter = Router();
 
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
+const MAX_PAGES = 50;
 
 // Whose records this request is about: your own, or (to read and add, not to
 // delete) those of someone who has let this account help with their tree.
@@ -112,9 +113,7 @@ const details = {
   date: z.string().max(60).default(""),
   description: z.string().max(4000).default(""),
 };
-const uploadSchema = z.object({
-  ...details,
-  personId: z.string().max(200),
+const pageSchema = z.object({
   fileBase64: z.string().min(1).max(12_000_000),
   thumb: z
     .string()
@@ -122,53 +121,85 @@ const uploadSchema = z.object({
     .regex(/^(data:image\/jpeg;base64,[A-Za-z0-9+/=]*)?$/)
     .default(""),
 });
+const uploadSchema = pageSchema.extend({ ...details, personId: z.string().max(200) });
+
+// The bytes to store, or null after saying why not.
+function readPage(fileBase64: string, res: Response): { data: Buffer; mime: string } | null {
+  const data = Buffer.from(fileBase64, "base64");
+  const mime = sniff(data);
+  if (!mime) res.status(400).json({ error: "Only pictures and PDF files can be added." });
+  else if (data.length > MAX_FILE_BYTES) res.status(400).json({ error: "That file is over 8 MB." });
+  else return { data, mime };
+  return null;
+}
 
 profilesRouter.post(
   "/files",
   asyncHandler(async (req: AuthedRequest, res) => {
+    const who = await ownerFor(req, res);
     const parsed = uploadSchema.safeParse(req.body);
+    if (!who) return;
     if (!parsed.success) return invalid(res);
-    const found = await personOr404(req.userId!, parsed.data.personId, res);
+    const found = await personOr404(who.ownerId, parsed.data.personId, res);
     if (!found) return;
-    const data = Buffer.from(parsed.data.fileBase64, "base64");
-    const mime = sniff(data);
-    if (!mime) return res.status(400).json({ error: "Only pictures and PDF files can be added." });
-    if (data.length > MAX_FILE_BYTES) return res.status(400).json({ error: "That file is over 8 MB." });
+    const page = readPage(parsed.data.fileBase64, res);
+    if (!page) return;
     const { kind, title, date, description, thumb } = parsed.data;
     const added = await db.execute({
       sql: "INSERT INTO family_files (owner_id, kind, title, date, description, mime, thumb, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-      args: [req.userId!, kind, title, date, description, mime, thumb, data],
+      args: [who.ownerId, kind, title, date, description, page.mime, thumb, page.data],
     });
+    const fileId = Number(added.lastInsertRowid);
     await db.execute({
       sql: "INSERT INTO family_file_people (file_id, person_id) VALUES (?, ?)",
-      args: [Number(added.lastInsertRowid), found.person.id],
+      args: [fileId, found.person.id],
     });
-    res.json(await getProfile(req.userId!, found.tree, found.person));
+    // The id lets further pages be sent one at a time.
+    res.json({ ...(await getProfile(who.ownerId, found.tree, found.person)), addedFileId: fileId });
   })
 );
 
-async function fileView(ownerId: string, fileId: number) {
+async function pageCount(ownerId: string, fileId: number): Promise<number> {
   const found = await db.execute({
-    sql: "SELECT id, kind, title, date, description, mime, data FROM family_files WHERE id = ? AND owner_id = ?",
+    sql: `SELECT count(p.page) + 1 AS pages FROM family_files f LEFT JOIN family_file_pages p ON p.file_id = f.id
+          WHERE f.id = ? AND f.owner_id = ? GROUP BY f.id`,
     args: [fileId, ownerId],
   });
-  const row = found.rows[0];
-  if (!row) return null;
-  const highlights = await db.execute({
-    sql: "SELECT id, person_id, x, y, w, h, note, author FROM family_highlights WHERE file_id = ? ORDER BY y, x",
-    args: [fileId],
-  });
+  return found.rows[0] ? Number(found.rows[0].pages) : 0;
+}
+
+async function fileView(ownerId: string, fileId: number, asked = 1) {
+  const pages = await pageCount(ownerId, fileId);
+  if (!pages) return null;
+  const page = Math.min(pages, Math.max(1, Math.trunc(asked) || 1));
+  const [file, content, highlights] = await Promise.all([
+    db.execute({ sql: "SELECT id, kind, title, date, description FROM family_files WHERE id = ?", args: [fileId] }),
+    db.execute(
+      page === 1
+        ? { sql: "SELECT mime, data FROM family_files WHERE id = ?", args: [fileId] }
+        : { sql: "SELECT mime, data FROM family_file_pages WHERE file_id = ? AND page = ?", args: [fileId, page] }
+    ),
+    db.execute({
+      sql: "SELECT id, person_id, page, x, y, w, h, note, author FROM family_highlights WHERE file_id = ? ORDER BY page, y, x",
+      args: [fileId],
+    }),
+  ]);
+  const row = file.rows[0];
+  const { mime, data } = content.rows[0];
   return {
     id: Number(row.id),
     kind: String(row.kind),
     title: String(row.title),
     date: String(row.date),
     description: String(row.description),
-    mime: String(row.mime),
-    dataUri: `data:${row.mime};base64,${Buffer.from(row.data as ArrayBuffer).toString("base64")}`,
+    mime: String(mime),
+    page,
+    pages,
+    dataUri: `data:${mime};base64,${Buffer.from(data as ArrayBuffer).toString("base64")}`,
     highlights: highlights.rows.map((h) => ({
       id: Number(h.id),
       personId: String(h.person_id),
+      page: Number(h.page),
       x: Number(h.x),
       y: Number(h.y),
       w: Number(h.w),
@@ -179,8 +210,8 @@ async function fileView(ownerId: string, fileId: number) {
   };
 }
 
-async function sendFile(res: Response, ownerId: string, fileId: number) {
-  const view = await fileView(ownerId, fileId);
+async function sendFile(res: Response, ownerId: string, fileId: number, page?: number) {
+  const view = await fileView(ownerId, fileId, page);
   if (view) res.json(view);
   else res.status(404).json({ error: "That file isn't there." });
 }
@@ -189,7 +220,62 @@ profilesRouter.get(
   "/files/:id",
   asyncHandler(async (req: AuthedRequest, res) => {
     const who = await ownerFor(req, res);
-    if (who) await sendFile(res, who.ownerId, Number(req.params.id));
+    if (who) await sendFile(res, who.ownerId, Number(req.params.id), Number(req.query.page));
+  })
+);
+
+profilesRouter.post(
+  "/files/:id/pages",
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const who = await ownerFor(req, res);
+    const parsed = pageSchema.safeParse(req.body);
+    if (!who) return;
+    if (!parsed.success) return invalid(res);
+    const fileId = Number(req.params.id);
+    const pages = await pageCount(who.ownerId, fileId);
+    if (!pages) return res.status(404).json({ error: "That file isn't there." });
+    if (pages >= MAX_PAGES) return res.status(400).json({ error: `A document can have up to ${MAX_PAGES} pages.` });
+    const page = readPage(parsed.data.fileBase64, res);
+    if (!page) return;
+    await db.execute({
+      sql: "INSERT INTO family_file_pages (file_id, page, mime, thumb, data) VALUES (?, ?, ?, ?, ?)",
+      args: [fileId, pages + 1, page.mime, parsed.data.thumb, page.data],
+    });
+    res.json({ pages: pages + 1 });
+  })
+);
+
+profilesRouter.delete(
+  "/files/:id/pages/:page",
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const id = Number(req.params.id);
+    const page = Number(req.params.page);
+    const pages = await pageCount(req.userId!, id);
+    if (pages < 2 || !Number.isInteger(page) || page < 1 || page > pages) {
+      return res.status(400).json({ error: "That page can't be removed." });
+    }
+    await db.batch(
+      [
+        { sql: "DELETE FROM family_highlights WHERE file_id = ? AND page = ?", args: [id, page] },
+        // Removing the first page moves the second into its place.
+        ...(page === 1
+          ? [
+              {
+                sql: `UPDATE family_files SET (mime, thumb, data) =
+                        (SELECT mime, thumb, data FROM family_file_pages WHERE file_id = ?1 AND page = 2) WHERE id = ?1`,
+                args: [id],
+              },
+            ]
+          : []),
+        { sql: "DELETE FROM family_file_pages WHERE file_id = ? AND page = ?", args: [id, Math.max(page, 2)] },
+        // Renumbered by way of negatives so no two pages ever share a number.
+        { sql: "UPDATE family_file_pages SET page = 1 - page WHERE file_id = ? AND page > ?", args: [id, Math.max(page, 2)] },
+        { sql: "UPDATE family_file_pages SET page = -page WHERE file_id = ? AND page < 0", args: [id] },
+        { sql: "UPDATE family_highlights SET page = page - 1 WHERE file_id = ? AND page > ?", args: [id, page] },
+      ],
+      "write"
+    );
+    await sendFile(res, req.userId!, id, Math.min(page, pages - 1));
   })
 );
 
@@ -218,6 +304,7 @@ profilesRouter.delete(
       [
         { sql: `DELETE FROM family_highlights WHERE ${owned}`, args: [id, req.userId!] },
         { sql: `DELETE FROM family_file_people WHERE ${owned}`, args: [id, req.userId!] },
+        { sql: `DELETE FROM family_file_pages WHERE ${owned}`, args: [id, req.userId!] },
         { sql: "DELETE FROM family_files WHERE id = ? AND owner_id = ?", args: [id, req.userId!] },
       ],
       "write"
@@ -229,6 +316,7 @@ profilesRouter.delete(
 const part = z.number().min(0).max(1);
 const highlightSchema = z.object({
   personId: z.string().max(200),
+  page: z.number().int().min(1).default(1),
   // Fractions of the picture, so they hold at any size.
   x: part,
   y: part,
@@ -245,21 +333,23 @@ profilesRouter.post(
     if (!who) return;
     if (!parsed.success) return invalid(res);
     const fileId = Number(req.params.id);
-    if (!(await fileView(who.ownerId, fileId))) return res.status(404).json({ error: "That file isn't there." });
+    const pages = await pageCount(who.ownerId, fileId);
+    if (!pages) return res.status(404).json({ error: "That file isn't there." });
+    if (parsed.data.page > pages) return invalid(res);
     if (!(await personOr404(who.ownerId, parsed.data.personId, res))) return;
-    const { personId, x, y, w, h, note } = parsed.data;
+    const { personId, page, x, y, w, h, note } = parsed.data;
     await db.batch(
       [
         {
-          sql: "INSERT INTO family_highlights (file_id, person_id, x, y, w, h, note, author) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-          args: [fileId, personId, x, y, w, h, note, who.helper ? "Claude" : "You"],
+          sql: "INSERT INTO family_highlights (file_id, person_id, page, x, y, w, h, note, author) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          args: [fileId, personId, page, x, y, w, h, note, who.helper ? "Claude" : "You"],
         },
         // Being named on a document puts it on that person's profile.
         { sql: "INSERT OR IGNORE INTO family_file_people (file_id, person_id) VALUES (?, ?)", args: [fileId, personId] },
       ],
       "write"
     );
-    await sendFile(res, who.ownerId, fileId);
+    await sendFile(res, who.ownerId, fileId, page);
   })
 );
 

@@ -49,7 +49,8 @@ export default function PersonProfile({ tree, personId, baseUrl, token, onClose,
   const [places, setPlaces] = useState<Record<string, Point>>({});
   const [focus, setFocus] = useState<number | undefined>();
   const [event, setEvent] = useState<typeof emptyEvent | null>(null);
-  const [upload, setUpload] = useState<(Upload & { kind: ProfileFile["kind"]; title: string; date: string; description: string }) | null>(null);
+  const [upload, setUpload] = useState<{ pages: Upload[]; kind: ProfileFile["kind"]; title: string; date: string; description: string } | null>(null);
+  const [sending, setSending] = useState("");
   const [fileId, setFileId] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -125,20 +126,71 @@ export default function PersonProfile({ tree, personId, baseUrl, token, onClose,
     { label: "Children", ids: person.children },
   ].filter((g) => g.ids.length);
 
-  async function choose(kind: ProfileFile["kind"]) {
+  // Documents can be several pages; a photo is just the one picture.
+  async function choose(kind: ProfileFile["kind"], adding = false) {
     setError(null);
     try {
-      const picked = await pickUpload();
-      if (picked) setUpload({ ...picked, kind, title: picked.name, date: "", description: "" });
+      const pages = await pickUpload(kind === "document");
+      if (!pages.length) return;
+      setUpload((u) =>
+        adding && u ? { ...u, pages: [...u.pages, ...pages] } : { pages, kind, title: pages[0].name, date: "", description: "" }
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't read that file.");
     }
   }
 
+  const send = async () => {
+    if (!upload) return;
+    const { pages, kind, title, date, description } = upload;
+    const [first, ...rest] = pages;
+    const sent = { personId, kind, title: title.trim(), date: date.trim(), description, fileBase64: first.fileBase64, thumb: first.thumb };
+    await run(async () => {
+      setSending(pages.length > 1 ? `Adding page 1 of ${pages.length}...` : "Adding...");
+      const added = await api.addFamilyFile(baseUrl, token, sent);
+      // The document exists from here, so a later failure mustn't add it twice.
+      setUpload(null);
+      try {
+        for (const [i, page] of rest.entries()) {
+          setSending(`Adding page ${i + 2} of ${pages.length}...`);
+          await api.addFamilyPage(baseUrl, token, added.addedFileId, { fileBase64: page.fileBase64, thumb: page.thumb });
+        }
+      } catch (e) {
+        setError(`Not every page was added. Open the document to add the rest. (${e instanceof Error ? e.message : "No connection."})`);
+      }
+      return api.getPersonProfile(baseUrl, token, personId);
+    });
+    setSending("");
+  };
+
   const uploadForm = (kind: ProfileFile["kind"]) =>
     upload?.kind === kind ? (
       <View style={styles.form}>
-        {upload.thumb ? <Image source={{ uri: upload.thumb }} style={styles.preview} resizeMode="contain" /> : null}
+        <View style={styles.grid}>
+          {upload.pages.map((page, i) => (
+            <View key={i} style={styles.page1}>
+              {page.thumb ? (
+                <Image source={{ uri: page.thumb }} style={styles.preview} resizeMode="contain" />
+              ) : (
+                <View style={[styles.preview, styles.noThumb]}>
+                  <Text style={ui.muted}>{page.isPdf ? "PDF" : "File"}</Text>
+                </View>
+              )}
+              {upload.pages.length > 1 ? (
+                <TouchableOpacity onPress={() => setUpload({ ...upload, pages: upload.pages.filter((_, n) => n !== i) })}>
+                  <Text style={ui.muted}>
+                    Page {i + 1} · <Text style={ui.danger}>Remove</Text>
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          ))}
+        </View>
+        {kind === "document" ? (
+          <TouchableOpacity disabled={busy} onPress={() => choose(kind, true)}>
+            <Text style={ui.link}>Add another page</Text>
+          </TouchableOpacity>
+        ) : null}
         <Field value={upload.title} onChangeText={(title) => setUpload({ ...upload, title })} placeholder="Title" />
         <Field value={upload.date} onChangeText={(date) => setUpload({ ...upload, date })} placeholder="Date, like 1930 (optional)" />
         <Field
@@ -148,18 +200,12 @@ export default function PersonProfile({ tree, personId, baseUrl, token, onClose,
           multiline
         />
         <View style={styles.buttons}>
-          <Button
-            label={busy ? "Adding..." : "Add"}
-            disabled={busy || !upload.title.trim()}
-            onPress={async () => {
-              const { fileBase64, thumb, title, date, description } = upload;
-              const sent = { personId, kind, title: title.trim(), date: date.trim(), description, fileBase64, thumb };
-              if (await run(() => api.addFamilyFile(baseUrl, token, sent))) setUpload(null);
-            }}
-          />
+          <Button label={busy ? sending || "Adding..." : "Add"} disabled={busy || !upload.title.trim()} onPress={send} />
           <Button quiet label="Cancel" onPress={() => setUpload(null)} />
         </View>
       </View>
+    ) : sending && kind === "document" ? (
+      <Text style={ui.muted}>{sending}</Text>
     ) : null;
 
   const thumb = (f: ProfileFile, style: object) =>
@@ -319,7 +365,7 @@ export default function PersonProfile({ tree, personId, baseUrl, token, onClose,
                   {thumb(f, styles.cardThumb)}
                   <View style={styles.what}>
                     <Text style={styles.entryTitle}>{f.title}</Text>
-                    {f.date ? <Text style={ui.muted}>{f.date}</Text> : null}
+                    <Text style={ui.muted}>{[f.date, f.pages > 1 ? `${f.pages} pages` : ""].filter(Boolean).join(" · ")}</Text>
                     {f.notes || f.description ? (
                       <Text style={ui.body} numberOfLines={3}>
                         {f.notes || f.description}
@@ -406,5 +452,6 @@ const styles = StyleSheet.create({
   grid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
   tile: { width: 150, gap: 4 },
   tileThumb: { width: 150, height: 150, borderRadius: 8 },
-  preview: { width: "100%", height: 160 },
+  page1: { width: 110, gap: 3, alignItems: "center" },
+  preview: { width: 110, height: 140, borderRadius: 6 },
 });

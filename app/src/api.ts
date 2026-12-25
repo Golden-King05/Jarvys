@@ -354,6 +354,7 @@ export interface ProfileFile {
   thumb: string;
   // What the highlights of this person on it say.
   notes: string;
+  pages: number;
 }
 
 export interface TimelineEntry {
@@ -385,7 +386,9 @@ export interface FamilyFile {
   description: string;
   mime: string;
   dataUri: string;
-  highlights: { id: number; personId: string; x: number; y: number; w: number; h: number; note: string; author: string }[];
+  page: number;
+  pages: number;
+  highlights: { id: number; page: number; personId: string; x: number; y: number; w: number; h: number; note: string; author: string }[];
 }
 
 const personPath = (personId: string) => `/genealogy/people/${encodeURIComponent(personId)}`;
@@ -761,10 +764,27 @@ export const api = {
       fileBase64: string;
       thumb: string;
     }
-  ) => request<FamilyProfile>(baseUrl, "/genealogy/files", { method: "POST", token, body: file, timeoutMs: 180_000 }),
+  ) =>
+    request<FamilyProfile & { addedFileId: number }>(baseUrl, "/genealogy/files", {
+      method: "POST",
+      token,
+      body: file,
+      timeoutMs: 180_000,
+    }),
 
-  getFamilyFile: (baseUrl: string, token: string, fileId: number) =>
-    request<FamilyFile>(baseUrl, `/genealogy/files/${fileId}`, { token, timeoutMs: 180_000 }),
+  getFamilyFile: (baseUrl: string, token: string, fileId: number, page = 1) =>
+    request<FamilyFile>(baseUrl, `/genealogy/files/${fileId}?page=${page}`, { token, timeoutMs: 180_000 }),
+
+  addFamilyPage: (baseUrl: string, token: string, fileId: number, page: { fileBase64: string; thumb: string }) =>
+    request<{ pages: number }>(baseUrl, `/genealogy/files/${fileId}/pages`, {
+      method: "POST",
+      token,
+      body: page,
+      timeoutMs: 180_000,
+    }),
+
+  deleteFamilyPage: (baseUrl: string, token: string, fileId: number, page: number) =>
+    request<FamilyFile>(baseUrl, `/genealogy/files/${fileId}/pages/${page}`, { method: "DELETE", token, timeoutMs: 180_000 }),
 
   updateFamilyFile: (
     baseUrl: string,
@@ -780,7 +800,7 @@ export const api = {
     baseUrl: string,
     token: string,
     fileId: number,
-    mark: { personId: string; x: number; y: number; w: number; h: number; note: string }
+    mark: { personId: string; page: number; x: number; y: number; w: number; h: number; note: string }
   ) =>
     request<FamilyFile>(baseUrl, `/genealogy/files/${fileId}/highlights`, {
       method: "POST",

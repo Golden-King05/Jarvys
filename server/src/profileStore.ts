@@ -49,7 +49,22 @@ await db.executeMultiple(`
     note TEXT NOT NULL DEFAULT '',
     author TEXT NOT NULL
   );
+  -- Pages after the first; page 1 is the family_files row itself.
+  CREATE TABLE IF NOT EXISTS family_file_pages (
+    file_id INTEGER NOT NULL REFERENCES family_files(id) ON DELETE CASCADE,
+    page INTEGER NOT NULL,
+    mime TEXT NOT NULL,
+    thumb TEXT NOT NULL DEFAULT '',
+    data BLOB NOT NULL,
+    PRIMARY KEY (file_id, page)
+  );
 `);
+
+try {
+  await db.execute("ALTER TABLE family_highlights ADD COLUMN page INTEGER NOT NULL DEFAULT 1");
+} catch (err) {
+  if (!(err instanceof Error) || !/duplicate column/i.test(err.message)) throw err;
+}
 
 export type Author = "You" | "Claude" | "Jarvys";
 
@@ -124,7 +139,8 @@ export async function getProfile(ownerId: string, tree: FamilyTree, person: Pers
     }),
     db.execute({
       sql: `SELECT f.id, f.kind, f.title, f.date, f.description, f.mime, f.thumb,
-              (SELECT group_concat(h.note, ' · ') FROM family_highlights h WHERE h.file_id = f.id AND h.person_id = p.person_id) AS notes
+              (SELECT group_concat(h.note, ' · ') FROM family_highlights h WHERE h.file_id = f.id AND h.person_id = p.person_id) AS notes,
+              (SELECT count(*) + 1 FROM family_file_pages pg WHERE pg.file_id = f.id) AS pages
             FROM family_files f JOIN family_file_people p ON p.file_id = f.id
             WHERE f.owner_id = ? AND p.person_id = ?`,
       args: [ownerId, person.id],
@@ -140,6 +156,7 @@ export async function getProfile(ownerId: string, tree: FamilyTree, person: Pers
       mime: String(r.mime),
       thumb: String(r.thumb),
       notes: r.notes ? String(r.notes) : "",
+      pages: Number(r.pages),
     }))
     .sort((a, b) => dateKey(a.date) - dateKey(b.date));
   const timeline: TimelineEntry[] = [

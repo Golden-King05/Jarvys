@@ -9,12 +9,15 @@ export interface Upload {
   thumb: string;
 }
 
-// Long side, in pixels. Large enough to read a census page.
-const MAX_SIDE = 2600;
+// A picture is limited by its area, so a long newspaper column keeps a
+// readable width and a census sheet keeps its detail.
+const MAX_PIXELS = 2600 * 2600;
+const MAX_SIDE = 8000;
 const THUMB_SIDE = 320;
 
 function shrink(image: HTMLImageElement, side: number, quality: number): string {
-  const scale = Math.min(1, side / Math.max(image.naturalWidth, image.naturalHeight));
+  const pixels = image.naturalWidth * image.naturalHeight;
+  const scale = Math.min(1, side / Math.max(image.naturalWidth, image.naturalHeight), Math.sqrt(MAX_PIXELS / pixels));
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(image.naturalWidth * scale);
   canvas.height = Math.round(image.naturalHeight * scale);
@@ -54,30 +57,36 @@ async function prepare(file: globalThis.File): Promise<Upload> {
   }
 }
 
-// Must be called straight from a tap, like any file chooser in Safari.
-export function pickUpload(): Promise<Upload | null> {
+// Must be called straight from a tap, like any file chooser in Safari. With
+// `several`, the files chosen are the pages of one document, in name order.
+export function pickUpload(several = false): Promise<Upload[]> {
   if (Platform.OS !== "web") {
     return File.pickFileAsync().then(async (picked) => {
-      if (picked.canceled) return null;
+      if (picked.canceled) return [];
       const fileBase64 = await picked.result.base64();
       const isPdf = picked.result.name.toLowerCase().endsWith(".pdf");
-      return { name: picked.result.name.replace(/\.[^.]+$/, ""), isPdf, fileBase64, thumb: "" };
+      return [{ name: picked.result.name.replace(/\.[^.]+$/, ""), isPdf, fileBase64, thumb: "" }];
     });
   }
   return new Promise((resolve, reject) => {
     const input = document.createElement("input");
     input.type = "file";
     input.accept = "image/*,application/pdf";
+    input.multiple = several;
     input.style.display = "none";
     input.oncancel = () => {
       input.remove();
-      resolve(null);
+      resolve([]);
     };
     input.onchange = () => {
-      const file = input.files?.[0];
+      const files = Array.from(input.files ?? []).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
       input.remove();
-      if (file) prepare(file).then(resolve, reject);
-      else resolve(null);
+      (async () => {
+        const pages: Upload[] = [];
+        // One at a time: large pictures use a lot of memory on a phone.
+        for (const file of files) pages.push(await prepare(file));
+        return pages;
+      })().then(resolve, reject);
     };
     document.body.appendChild(input);
     input.click();
