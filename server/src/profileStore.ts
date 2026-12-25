@@ -58,12 +58,38 @@ await db.executeMultiple(`
     data BLOB NOT NULL,
     PRIMARY KEY (file_id, page)
   );
+  -- Who the owner wants to stand out on the tree.
+  CREATE TABLE IF NOT EXISTS person_marks (
+    owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    person_id TEXT NOT NULL,
+    mark TEXT NOT NULL,
+    PRIMARY KEY (owner_id, person_id, mark)
+  );
 `);
 
 try {
   await db.execute("ALTER TABLE family_highlights ADD COLUMN page INTEGER NOT NULL DEFAULT 1");
 } catch (err) {
   if (!(err instanceof Error) || !/duplicate column/i.test(err.message)) throw err;
+}
+
+export const MARKS = ["story", "important"] as const;
+export type Mark = (typeof MARKS)[number];
+
+export async function getMarks(ownerId: string): Promise<Record<string, Mark[]>> {
+  const found = await db.execute({ sql: "SELECT person_id, mark FROM person_marks WHERE owner_id = ?", args: [ownerId] });
+  const marks: Record<string, Mark[]> = {};
+  for (const r of found.rows) (marks[String(r.person_id)] ??= []).push(String(r.mark) as Mark);
+  return marks;
+}
+
+export async function setMark(ownerId: string, personId: string, mark: Mark, on: boolean): Promise<void> {
+  await db.execute({
+    sql: on
+      ? "INSERT OR IGNORE INTO person_marks (owner_id, person_id, mark) VALUES (?, ?, ?)"
+      : "DELETE FROM person_marks WHERE owner_id = ? AND person_id = ? AND mark = ?",
+    args: [ownerId, personId, mark],
+  });
 }
 
 export type Author = "You" | "Claude" | "Jarvys";
@@ -177,6 +203,7 @@ export async function getProfile(ownerId: string, tree: FamilyTree, person: Pers
   const row = text.rows[0];
   return {
     personId: person.id,
+    marks: (await getMarks(ownerId))[person.id] ?? [],
     summary: row ? String(row.summary) : "",
     story: row ? String(row.story) : "",
     // Offered only after someone else rewrote the text.

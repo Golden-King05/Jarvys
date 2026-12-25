@@ -6,6 +6,7 @@ import { factText, fullName, lifespan, yearOf } from "../utils/familyTree";
 import { findPlace, type Point } from "../utils/findPlace";
 import { pickUpload, type Upload } from "../utils/pickUpload";
 import FileViewer from "./FileViewer";
+import MarkToggles from "./MarkToggles";
 import PlaceMap from "./PlaceMap";
 import { Button, Field, ui } from "./ui";
 
@@ -241,6 +242,12 @@ export default function PersonProfile({ tree, personId, baseUrl, token, onClose,
             {lifespan(person) ? <Text style={styles.years}>{lifespan(person)}</Text> : null}
             {person.birth ? <Text style={ui.muted}>Born {factText(person.birth)}</Text> : null}
             {person.death && factText(person.death) ? <Text style={ui.muted}>Died {factText(person.death)}</Text> : null}
+            {profile ? (
+              <MarkToggles
+                marks={profile.marks ?? []}
+                onToggle={(mark, on) => run(() => api.setPersonMark(baseUrl, token, personId, mark, on))}
+              />
+            ) : null}
           </View>
 
           {family.map((group) => (

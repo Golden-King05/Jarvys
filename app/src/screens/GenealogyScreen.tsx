@@ -10,9 +10,10 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import { api, type FamilyFact, type FamilyTree, type FamilyTreeView } from "../api";
+import { api, type FamilyFact, type FamilyTree, type FamilyTreeView, type PersonMark } from "../api";
 import { useAuth } from "../AuthContext";
 import FanChart from "../components/FanChart";
+import MarkToggles from "../components/MarkToggles";
 import PanView from "../components/PanView";
 import PersonProfile from "../components/PersonProfile";
 import { fonts } from "../theme";
@@ -45,6 +46,7 @@ export default function GenealogyScreen() {
     jarvysAccess: false,
     changes: [],
   });
+  const [marks, setMarks] = useState<Record<string, PersonMark[]>>({});
   const [showSpouses, setShowSpouses] = useState(false);
   const [spouseIndex, setSpouseIndex] = useState(0);
   const [query, setQuery] = useState("");
@@ -67,6 +69,7 @@ export default function GenealogyScreen() {
     // Undoing an added person can remove whoever was in the middle.
     setFocusId((id) => (view.tree?.people[id] ? id : (view.tree?.rootId ?? "")));
     setAccess({ helperEmail: view.helperEmail, jarvysAccess: view.jarvysAccess, changes: view.changes });
+    setMarks(view.marks ?? {});
   }, []);
 
   const load = useCallback(async () => {
@@ -197,6 +200,17 @@ export default function GenealogyScreen() {
 
   useEffect(() => setZoom(1), [focusId, spouseId, generations]);
 
+  async function toggleMark(id: string, mark: PersonMark, on: boolean) {
+    if (!token) return;
+    setError(null);
+    try {
+      const profile = await api.setPersonMark(baseUrl, token, id, mark, on);
+      setMarks((m) => ({ ...m, [id]: profile.marks }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't save that marker.");
+    }
+  }
+
   // The short note shown beside the chart, re-read when a profile closes.
   useEffect(() => {
     setSummary("");
@@ -204,7 +218,12 @@ export default function GenealogyScreen() {
     let gone = false;
     api
       .getPersonProfile(baseUrl, token, selectedId)
-      .then((p) => !gone && setSummary(p.summary))
+      .then((p) => {
+        if (gone) return;
+        setSummary(p.summary);
+        // Picks up a marker changed on the profile.
+        setMarks((m) => ({ ...m, [selectedId]: p.marks ?? [] }));
+      })
       .catch(() => {});
     return () => {
       gone = true;
@@ -357,6 +376,7 @@ export default function GenealogyScreen() {
             >
               <FanChart
                 tree={tree}
+                marks={marks}
                 layout={layout}
                 focusId={focusId}
                 spouseId={spouseId}
@@ -382,6 +402,7 @@ export default function GenealogyScreen() {
         <ScrollView style={wide ? styles.sidePanel : styles.bottomPanel} contentContainerStyle={styles.panelContent}>
           <Text style={styles.name}>{fullName(person)}</Text>
           {person.title ? <Text style={styles.muted}>{person.title}</Text> : null}
+          <MarkToggles marks={marks[person.id] ?? []} onToggle={(mark, on) => toggleMark(person.id, mark, on)} />
           {summary ? <Text style={styles.fact}>{summary}</Text> : null}
           <TouchableOpacity style={styles.primary} onPress={() => setProfileId(person.id)}>
             <Text style={styles.primaryText}>Open full profile</Text>
@@ -571,7 +592,7 @@ const styles = StyleSheet.create({
   name: { fontFamily: fonts.bold, fontSize: 18 },
   fact: { fontFamily: fonts.regular, fontSize: 14, color: "#222" },
   factLabel: { fontFamily: fonts.semiBold },
-  doubt: { fontFamily: fonts.medium, fontSize: 13, color: "#b35c00" },
+  doubt: { fontFamily: fonts.medium, fontSize: 13, color: "#c0392b" },
   section: { marginTop: 8, gap: 4 },
   sectionLabel: { fontFamily: fonts.semiBold, fontSize: 12, color: "#999", textTransform: "uppercase" },
   relative: { paddingVertical: 3 },

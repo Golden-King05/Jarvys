@@ -337,7 +337,10 @@ export interface FamilyTreeChange {
   createdAt: string;
 }
 
+export type PersonMark = "story" | "important";
+
 export interface FamilyTreeView {
+  marks: Record<string, PersonMark[]>;
   tree: FamilyTree | null;
   helperEmail: string | null;
   jarvysAccess: boolean;
@@ -369,6 +372,7 @@ export interface TimelineEntry {
 }
 
 export interface FamilyProfile {
+  marks: PersonMark[];
   personId: string;
   summary: string;
   story: string;
@@ -811,6 +815,9 @@ export const api = {
 
   deleteHighlight: (baseUrl: string, token: string, highlightId: number) =>
     request<{ ok: true }>(baseUrl, `/genealogy/highlights/${highlightId}`, { method: "DELETE", token }),
+
+  setPersonMark: (baseUrl: string, token: string, personId: string, mark: PersonMark, on: boolean) =>
+    request<FamilyProfile>(baseUrl, `${personPath(personId)}/marks`, { method: "PUT", token, body: { mark, on } }),
 
   deleteFamilyTree: (baseUrl: string, token: string) =>
     request<{ ok: boolean }>(baseUrl, "/genealogy", { method: "DELETE", token }),

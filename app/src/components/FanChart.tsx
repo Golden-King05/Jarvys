@@ -1,9 +1,10 @@
 import React, { useMemo } from "react";
 import Svg, { Circle, G, Path, Text as SvgText } from "react-native-svg";
-import type { FamilyPerson, FamilyTree } from "../api";
+import type { FamilyPerson, FamilyTree, PersonMark } from "../api";
 import { fonts } from "../theme";
 import { lifespan } from "../utils/familyTree";
 import type { FanLayout } from "../utils/fanLayout";
+import { MARKS } from "../utils/marks";
 
 // One hue per grandparent's line, in two shades so neighbouring rings differ.
 // The spouse's half has its own set.
@@ -92,8 +93,25 @@ function Label({
   );
 }
 
+// Widths are screen pixels. Someone with both marks gets a gold edge around an orange line.
+function markOutline(key: string, d: string, marks: PersonMark[], width: number) {
+  const colors = MARKS.filter((m) => marks.includes(m.id)).map((m) => m.color).reverse();
+  return colors.map((color, i) => (
+    <Path
+      key={`m${key}-${i}`}
+      d={d}
+      fill="none"
+      stroke={color}
+      strokeWidth={colors.length > 1 && i === 0 ? width * 1.8 : width}
+      // The same thickness on screen at any zoom, so it still shows on the whole fan.
+      vectorEffect="non-scaling-stroke"
+    />
+  ));
+}
+
 interface Props {
   tree: FamilyTree;
+  marks: Record<string, PersonMark[]>;
   layout: FanLayout;
   focusId: string;
   spouseId?: string;
@@ -102,7 +120,7 @@ interface Props {
   onPressPerson: (id: string) => void;
 }
 
-function FanChart({ tree, layout, focusId, spouseId, selectedId, scale, onPressPerson }: Props) {
+function FanChart({ tree, marks, layout, focusId, spouseId, selectedId, scale, onPressPerson }: Props) {
   const { width, height } = layout;
   // Kept apart from the size, so zooming doesn't redraw hundreds of segments.
   const drawing = useMemo(() => {
@@ -117,6 +135,10 @@ function FanChart({ tree, layout, focusId, spouseId, selectedId, scale, onPressP
     const half = `M${center} ${center - middleRadius} A${middleRadius} ${middleRadius} 0 0 ${side} ${center} ${center + middleRadius} Z`;
     const x = spouseId ? center + (side === 0 ? -1 : 1) * middleRadius * 0.47 : center;
     const stroke = id === selectedId ? "#111" : "#fff";
+    if (marks[id]?.length) {
+      const whole = `M${center} ${center - middleRadius} a${middleRadius} ${middleRadius} 0 1 1 -0.01 0 Z`;
+      outlines.push(...markOutline(`c${side}`, spouseId ? half : whole, marks[id], 4));
+    }
     return (
       <G key={side} onPress={() => onPressPerson(id)}>
         {spouseId ? (
@@ -153,12 +175,17 @@ function FanChart({ tree, layout, focusId, spouseId, selectedId, scale, onPressP
         const doubtful = tree.people[segment.childId]?.doubts?.some((x) => x.parent === segment.role);
         if (doubtful) {
           outlines.push(
-            <Path key={`d${segment.key}`} d={d} fill="none" stroke="#d9730d" strokeWidth={2} strokeDasharray="5 3" />
+            <Path key={`d${segment.key}`} d={d} fill="none" stroke="#c0392b" strokeWidth={2} strokeDasharray="5 3" />
           );
         }
+        const marked = marks[person.id];
+        const markWidth = g >= 6 ? 3 : 4;
         if (person.id === selectedId) {
-          outlines.push(<Path key={`s${segment.key}`} d={d} fill="none" stroke="#111" strokeWidth={2.5} />);
+          // Wider under a mark, so the black still shows around it.
+          const width = marked?.length ? markWidth * (marked.length > 1 ? 3 : 2) : 2.5;
+          outlines.push(<Path key={`s${segment.key}`} d={d} fill="none" stroke="#111" strokeWidth={width} />);
         }
+        if (marked?.length) outlines.push(...markOutline(segment.key, d, marked, markWidth));
 
         const mid = (from + to) / 2;
         const radius = (inner + outer) / 2;
@@ -201,7 +228,7 @@ function FanChart({ tree, layout, focusId, spouseId, selectedId, scale, onPressP
       {outlines}
     </>
   );
-  }, [tree, layout, focusId, spouseId, selectedId, onPressPerson]);
+  }, [tree, marks, layout, focusId, spouseId, selectedId, onPressPerson]);
 
   return (
     <Svg width={width * scale} height={height * scale} viewBox={`0 0 ${width} ${height}`}>

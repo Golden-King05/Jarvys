@@ -5,7 +5,7 @@ import { z } from "zod";
 import { db, getSharedTreeOwners } from "../db.js";
 import { asyncHandler } from "../middleware/asyncHandler.js";
 import type { AuthedRequest } from "../middleware/auth.js";
-import { addLifeEvent, findPerson, getProfile, restoreProfileText, saveProfileText } from "../profileStore.js";
+import { addLifeEvent, findPerson, getProfile, MARKS, restoreProfileText, saveProfileText, setMark } from "../profileStore.js";
 
 export const profilesRouter = Router();
 
@@ -52,6 +52,22 @@ profilesRouter.put(
     const found = await personOr404(who.ownerId, req.params.personId, res);
     if (!found) return;
     await saveProfileText(who.ownerId, found.person.id, parsed.data, who.helper ? "Claude" : "You");
+    res.json(await getProfile(who.ownerId, found.tree, found.person));
+  })
+);
+
+const markSchema = z.object({ mark: z.enum(MARKS), on: z.boolean() });
+
+profilesRouter.put(
+  "/people/:personId/marks",
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const who = await ownerFor(req, res);
+    const parsed = markSchema.safeParse(req.body);
+    if (!who) return;
+    if (!parsed.success) return invalid(res);
+    const found = await personOr404(who.ownerId, req.params.personId, res);
+    if (!found) return;
+    await setMark(who.ownerId, found.person.id, parsed.data.mark, parsed.data.on);
     res.json(await getProfile(who.ownerId, found.tree, found.person));
   })
 );
