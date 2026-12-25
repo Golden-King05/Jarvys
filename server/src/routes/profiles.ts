@@ -5,7 +5,7 @@ import { z } from "zod";
 import { db, getSharedTreeOwners } from "../db.js";
 import { asyncHandler } from "../middleware/asyncHandler.js";
 import type { AuthedRequest } from "../middleware/auth.js";
-import { addLifeEvent, findPerson, getProfile, MARKS, restoreProfileText, saveProfileText, setMark } from "../profileStore.js";
+import { addLifeEvent, findPerson, getProfile, MARKS, restoreProfileText, saveProfileText, setConfidence, setMark } from "../profileStore.js";
 
 export const profilesRouter = Router();
 
@@ -68,6 +68,26 @@ profilesRouter.put(
     const found = await personOr404(who.ownerId, req.params.personId, res);
     if (!found) return;
     await setMark(who.ownerId, found.person.id, parsed.data.mark, parsed.data.on);
+    res.json(await getProfile(who.ownerId, found.tree, found.person));
+  })
+);
+
+const confidenceSchema = z.object({
+  percent: z.number().int().min(0).max(100).nullable(),
+  reason: z.string().max(1000).default(""),
+});
+
+profilesRouter.put(
+  "/people/:personId/confidence",
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const who = await ownerFor(req, res);
+    const parsed = confidenceSchema.safeParse(req.body);
+    if (!who) return;
+    if (!parsed.success) return invalid(res);
+    const found = await personOr404(who.ownerId, req.params.personId, res);
+    if (!found) return;
+    const { percent, reason } = parsed.data;
+    await setConfidence(who.ownerId, found.person.id, percent, reason, who.helper ? "Claude" : "You");
     res.json(await getProfile(who.ownerId, found.tree, found.person));
   })
 );
@@ -366,6 +386,28 @@ profilesRouter.post(
       "write"
     );
     await sendFile(res, who.ownerId, fileId, page);
+  })
+);
+
+const boxSchema = z.object({ x: part, y: part, w: part, h: part });
+
+// Straightens a box that missed its line. A helper may move only its own.
+profilesRouter.put(
+  "/highlights/:id",
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const who = await ownerFor(req, res);
+    const parsed = boxSchema.safeParse(req.body);
+    if (!who) return;
+    if (!parsed.success) return invalid(res);
+    const { x, y, w, h } = parsed.data;
+    const moved = await db.execute({
+      sql: `UPDATE family_highlights SET x = ?, y = ?, w = ?, h = ?
+            WHERE id = ? AND file_id IN (SELECT id FROM family_files WHERE owner_id = ?)
+            ${who.helper ? "AND author = 'Claude'" : ""}`,
+      args: [x, y, w, h, Number(req.params.id), who.ownerId],
+    });
+    if (!moved.rowsAffected) return res.status(404).json({ error: "That highlight can't be moved." });
+    res.json({ ok: true });
   })
 );
 

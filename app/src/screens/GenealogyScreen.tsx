@@ -10,14 +10,15 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import { api, type FamilyFact, type FamilyTree, type FamilyTreeView, type PersonMark } from "../api";
+import { api, type Confidence, type FamilyTree, type FamilyTreeView, type PersonMark } from "../api";
 import { useAuth } from "../AuthContext";
 import FanChart from "../components/FanChart";
-import MarkToggles from "../components/MarkToggles";
 import PanView from "../components/PanView";
+import PersonPanel from "../components/PersonPanel";
 import PersonProfile from "../components/PersonProfile";
+import TreeSettings from "../components/TreeSettings";
 import { fonts } from "../theme";
-import { factText, fullName, lifespan } from "../utils/familyTree";
+import { fullName, lifespan } from "../utils/familyTree";
 import { buildFanLayout, deepestLine } from "../utils/fanLayout";
 import { pickFileAsBase64 } from "../utils/pickFile";
 
@@ -50,7 +51,8 @@ export default function GenealogyScreen() {
   const [showSpouses, setShowSpouses] = useState(false);
   const [spouseIndex, setSpouseIndex] = useState(0);
   const [query, setQuery] = useState("");
-  const [confirmRemove, setConfirmRemove] = useState(false);
+  const [settings, setSettings] = useState(false);
+  const [confidence, setConfidence] = useState<Record<string, Confidence>>({});
   const [profileId, setProfileId] = useState<string | null>(null);
   const [summary, setSummary] = useState("");
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -70,6 +72,7 @@ export default function GenealogyScreen() {
     setFocusId((id) => (view.tree?.people[id] ? id : (view.tree?.rootId ?? "")));
     setAccess({ helperEmail: view.helperEmail, jarvysAccess: view.jarvysAccess, changes: view.changes });
     setMarks(view.marks ?? {});
+    setConfidence(view.confidence ?? {});
   }, []);
 
   const load = useCallback(async () => {
@@ -123,14 +126,10 @@ export default function GenealogyScreen() {
 
   async function removeTree() {
     if (!token) return;
-    if (!confirmRemove) {
-      setConfirmRemove(true);
-      return;
-    }
-    setConfirmRemove(false);
     setError(null);
     try {
       await api.deleteFamilyTree(baseUrl, token);
+      setSettings(false);
       show(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't remove your family tree.");
@@ -223,6 +222,7 @@ export default function GenealogyScreen() {
         setSummary(p.summary);
         // Picks up a marker changed on the profile.
         setMarks((m) => ({ ...m, [selectedId]: p.marks ?? [] }));
+        setConfidence(({ [selectedId]: _, ...rest }) => (p.confidence ? { ...rest, [selectedId]: p.confidence } : rest));
       })
       .catch(() => {});
     return () => {
@@ -267,33 +267,6 @@ export default function GenealogyScreen() {
 
   const person = tree.people[selectedId] ?? tree.people[tree.rootId];
 
-  const relatives = (label: string, entries: { id: string; note?: string }[]) =>
-    entries.length ? (
-      <View style={styles.section}>
-        <Text style={styles.sectionLabel}>{label}</Text>
-        {entries.map(({ id, note }) => {
-          const other = tree.people[id];
-          return other ? (
-            <TouchableOpacity key={id} onPress={() => goTo(id)} style={styles.relative}>
-              <Text style={styles.link}>
-                {fullName(other)}
-                <Text style={styles.muted}>{lifespan(other) ? `  ${lifespan(other)}` : ""}</Text>
-              </Text>
-              {note ? <Text style={styles.muted}>{note}</Text> : null}
-            </TouchableOpacity>
-          ) : null;
-        })}
-      </View>
-    ) : null;
-
-  const factRow = (label: string, fact: FamilyFact | undefined) =>
-    fact ? (
-      <Text style={styles.fact}>
-        <Text style={styles.factLabel}>{label} </Text>
-        {factText(fact) || "details unknown"}
-      </Text>
-    ) : null;
-
   const toggle = (label: string, on: boolean, press: () => void) => (
     <TouchableOpacity onPress={press} style={[styles.toggle, on && styles.toggleOn]} accessibilityState={{ selected: on }}>
       <Text style={[styles.toggleText, on && styles.toggleTextOn]}>{label}</Text>
@@ -318,48 +291,67 @@ export default function GenealogyScreen() {
     </View>
   );
 
+  const settingsButton = (
+    <TouchableOpacity onPress={() => setSettings(true)} style={styles.gear} accessibilityLabel="Tree settings">
+      <Ionicons name="settings-outline" size={22} color="#000" />
+    </TouchableOpacity>
+  );
+
   return (
     // The key makes this a new element rather than the reused loading view: on
     // web, onLayout added to an already mounted view never fires.
     <View key="tree" style={styles.flex} onLayout={measure(setSize)}>
-      <View style={styles.toolbar}>
-        <TextInput
-          style={styles.search}
-          value={query}
-          onChangeText={setQuery}
-          placeholder="Find a person"
-          placeholderTextColor="#999"
-          autoCorrect={false}
-        />
-        {stepper(
-          "Generations",
-          String(generations),
-          () => setGenerations(generations - 1),
-          () => setGenerations(generations + 1),
-          generations <= MIN_GENERATIONS,
-          generations >= deepest
-        )}
-        {toggle("All", generations === deepest, () => setGenerations(generations === deepest ? null : Infinity))}
-        {stepper(
-          "Zoom",
-          `${Math.round((scale / base) * 100)}%`,
-          () => zoomBy(1 / ZOOM_STEP),
-          () => zoomBy(ZOOM_STEP),
-          scale <= limit(0),
-          scale >= largest
-        )}
-        {toggle("Fit", Math.abs(scale - whole) < 0.001, () => setZoom(whole / base))}
-        {toggle("Spouses", showSpouses, () => setShowSpouses(!showSpouses))}
-        {spouseId && spouses.length > 1 ? (
-          <TouchableOpacity onPress={() => setSpouseIndex(spouseIndex + 1)}>
-            <Text style={styles.link}>Next spouse</Text>
-          </TouchableOpacity>
-        ) : null}
-        {focusId !== tree.rootId ? (
-          <TouchableOpacity onPress={() => goTo(tree.rootId)}>
-            <Text style={styles.link}>Back to start</Text>
-          </TouchableOpacity>
-        ) : null}
+      <View style={[styles.toolbar, wide && styles.toolbarWide]}>
+        <View style={[styles.searchRow, wide && styles.searchRowWide]}>
+          <TextInput
+            style={styles.search}
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Find a person"
+            placeholderTextColor="#999"
+            autoCorrect={false}
+          />
+          {wide ? null : settingsButton}
+        </View>
+        {/* One row that slides on a phone, so the chart keeps the height. */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          style={wide && styles.flex}
+          contentContainerStyle={styles.controls}
+        >
+          {focusId !== tree.rootId ? (
+            <TouchableOpacity onPress={() => goTo(tree.rootId)}>
+              <Text style={styles.link}>Back to start</Text>
+            </TouchableOpacity>
+          ) : null}
+          {stepper(
+            "Generations",
+            String(generations),
+            () => setGenerations(generations - 1),
+            () => setGenerations(generations + 1),
+            generations <= MIN_GENERATIONS,
+            generations >= deepest
+          )}
+          {toggle("All", generations === deepest, () => setGenerations(generations === deepest ? null : Infinity))}
+          {toggle("Spouses", showSpouses, () => setShowSpouses(!showSpouses))}
+          {spouseId && spouses.length > 1 ? (
+            <TouchableOpacity onPress={() => setSpouseIndex(spouseIndex + 1)}>
+              <Text style={styles.link}>Next spouse</Text>
+            </TouchableOpacity>
+          ) : null}
+          {stepper(
+            "Zoom",
+            `${Math.round((scale / base) * 100)}%`,
+            () => zoomBy(1 / ZOOM_STEP),
+            () => zoomBy(ZOOM_STEP),
+            scale <= limit(0),
+            scale >= largest
+          )}
+          {toggle("Fit", Math.abs(scale - whole) < 0.001, () => setZoom(whole / base))}
+        </ScrollView>
+        {wide ? settingsButton : null}
       </View>
 
       <View style={[styles.flex, wide && styles.row]}>
@@ -399,91 +391,36 @@ export default function GenealogyScreen() {
           ) : null}
         </View>
 
-        <ScrollView style={wide ? styles.sidePanel : styles.bottomPanel} contentContainerStyle={styles.panelContent}>
-          <Text style={styles.name}>{fullName(person)}</Text>
-          {person.title ? <Text style={styles.muted}>{person.title}</Text> : null}
-          <MarkToggles marks={marks[person.id] ?? []} onToggle={(mark, on) => toggleMark(person.id, mark, on)} />
-          {summary ? <Text style={styles.fact}>{summary}</Text> : null}
-          <TouchableOpacity style={styles.primary} onPress={() => setProfileId(person.id)}>
-            <Text style={styles.primaryText}>Open full profile</Text>
-          </TouchableOpacity>
-          {person.id !== focusId ? (
-            <TouchableOpacity style={styles.secondary} onPress={() => setFocusId(person.id)}>
-              <Text style={styles.link}>Center chart here</Text>
-            </TouchableOpacity>
-          ) : null}
-          {factRow("Born", person.birth)}
-          {factRow("Died", person.death)}
-          {factRow("Buried", person.burial)}
-          {person.doubts?.map((d) => (
-            <Text key={d.text} style={styles.doubt}>
-              Check this link: {d.text}
-            </Text>
-          ))}
-          {relatives(
-            "Parents",
-            [person.father, person.mother].filter((id): id is string => Boolean(id)).map((id) => ({ id }))
-          )}
-          {relatives(
-            "Married",
-            person.spouses.map((s) => ({
-              id: s.id,
-              note: [s.married ? factText(s.married) : "", s.divorced ? "divorced" : ""].filter(Boolean).join(" · "),
-            }))
-          )}
-          {relatives("Children", person.children.map((id) => ({ id })))}
-
-          <View style={styles.footer}>
-            {error ? <Text style={styles.error}>{error}</Text> : null}
-            <Text style={styles.sectionLabel}>Claude's access</Text>
-            <Text style={styles.muted}>
-              {access.helperEmail ? "Claude can view and edit this tree." : "Off. Only you can see this tree."}
-            </Text>
-            {toggle(access.helperEmail ? "Turn off Claude's access" : "Let Claude view and edit", false, () =>
-              run((t) => api.setFamilyTreeHelper(baseUrl, t, access.helperEmail ? null : HELPER_EMAIL))
-            )}
-            <Text style={styles.sectionLabel}>Jarvys's access</Text>
-            <Text style={styles.muted}>
-              {access.jarvysAccess
-                ? "Jarvys can view and edit this tree from Chat."
-                : "Off. Turning it on sends the family details you ask about to the AI service behind Jarvys; free plans may keep them."}
-            </Text>
-            {toggle(access.jarvysAccess ? "Turn off Jarvys's access" : "Let Jarvys view and edit", false, () =>
-              run((t) => api.setJarvysTreeAccess(baseUrl, t, !access.jarvysAccess))
-            )}
-            {access.changes.length > 0 ? (
-              <View style={styles.section}>
-                <Text style={styles.sectionLabel}>Recent changes</Text>
-                {access.changes.map((change, i) => (
-                  <View key={change.id} style={styles.relative}>
-                    <Text style={styles.fact}>
-                      {change.author}: {change.summary}
-                    </Text>
-                    <Text style={styles.muted}>Why: {change.reason}</Text>
-                    {i === 0 ? (
-                      <TouchableOpacity onPress={() => run((t) => api.undoFamilyTreeChange(baseUrl, t))} disabled={busy}>
-                        <Text style={styles.link}>Undo this change</Text>
-                      </TouchableOpacity>
-                    ) : null}
-                  </View>
-                ))}
-              </View>
-            ) : null}
-            <Text style={styles.muted}>{Object.keys(tree.people).length.toLocaleString()} people in your tree</Text>
-            <TouchableOpacity onPress={() => run((t) => api.getFamilyTree(baseUrl, t))} disabled={busy}>
-              <Text style={styles.link}>Refresh tree</Text>
-            </TouchableOpacity>
-            <TouchableOpacity onPress={importFile} disabled={busy}>
-              <Text style={styles.link}>{busy ? "Working..." : "Replace with a newer file (drops edits)"}</Text>
-            </TouchableOpacity>
-            <TouchableOpacity onPress={removeTree}>
-              <Text style={styles.danger}>
-                {confirmRemove ? "Tap again to remove your tree (profiles and files are kept)" : "Remove tree"}
-              </Text>
-            </TouchableOpacity>
-          </View>
-        </ScrollView>
+        <PersonPanel
+          tree={tree}
+          person={person}
+          wide={wide}
+          summary={summary}
+          marks={marks[person.id] ?? []}
+          confidence={confidence[person.id]}
+          isFocus={person.id === focusId}
+          error={error}
+          onOpenProfile={() => setProfileId(person.id)}
+          onCenter={() => setFocusId(person.id)}
+          onGoTo={goTo}
+          onToggleMark={(mark, on) => toggleMark(person.id, mark, on)}
+        />
       </View>
+      {settings && token ? (
+        <TreeSettings
+          access={access}
+          people={Object.keys(tree.people).length}
+          busy={busy}
+          error={error}
+          onClose={() => setSettings(false)}
+          onHelper={() => run((t) => api.setFamilyTreeHelper(baseUrl, t, access.helperEmail ? null : HELPER_EMAIL))}
+          onJarvys={() => run((t) => api.setJarvysTreeAccess(baseUrl, t, !access.jarvysAccess))}
+          onUndo={() => run((t) => api.undoFamilyTreeChange(baseUrl, t))}
+          onRefresh={() => run((t) => api.getFamilyTree(baseUrl, t))}
+          onReplace={importFile}
+          onRemove={removeTree}
+        />
+      ) : null}
       {profileId && token && tree.people[profileId] ? (
         <PersonProfile
           tree={tree}
@@ -517,33 +454,18 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     marginVertical: 4,
   },
-  secondary: {
-    alignSelf: "center",
-    borderWidth: 1,
-    borderColor: "#ddd",
-    borderRadius: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-  },
   primaryText: { fontFamily: fonts.semiBold, color: "#fff", fontSize: 15 },
   link: { fontFamily: fonts.medium, color: "#2471a3", fontSize: 14 },
-  danger: { fontFamily: fonts.medium, color: "#c0392b", fontSize: 14 },
   muted: { fontFamily: fonts.regular, color: "#777", fontSize: 13 },
-  toolbar: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    alignItems: "center",
-    columnGap: 16,
-    rowGap: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: "#eee",
-  },
+  toolbar: { paddingHorizontal: 12, paddingVertical: 8, gap: 8, borderBottomWidth: 1, borderBottomColor: "#eee" },
+  toolbarWide: { flexDirection: "row", alignItems: "center", gap: 16 },
+  searchRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  searchRowWide: { width: 260 },
+  controls: { alignItems: "center", gap: 14 },
+  gear: { padding: 6 },
   search: {
-    flexGrow: 1,
-    flexBasis: 180,
-    maxWidth: 320,
+    flex: 1,
+    minWidth: 0,
     borderWidth: 1,
     borderColor: "#ddd",
     borderRadius: 8,
@@ -554,9 +476,9 @@ const styles = StyleSheet.create({
     fontSize: 16,
   },
   stepper: { flexDirection: "row", alignItems: "center", gap: 4 },
-  step: { borderWidth: 1, borderColor: "#ddd", borderRadius: 6, padding: 4 },
+  step: { borderWidth: 1, borderColor: "#ddd", borderRadius: 8, width: 32, height: 32, alignItems: "center", justifyContent: "center" },
   stepValue: { fontFamily: fonts.medium, fontSize: 13, minWidth: 34, textAlign: "center" },
-  toggle: { borderWidth: 1, borderColor: "#ddd", borderRadius: 6, paddingHorizontal: 10, paddingVertical: 4 },
+  toggle: { borderWidth: 1, borderColor: "#ddd", borderRadius: 8, minHeight: 32, paddingHorizontal: 12, justifyContent: "center" },
   toggleOn: { backgroundColor: "#000", borderColor: "#000" },
   toggleText: { fontFamily: fonts.medium, fontSize: 13, color: "#000" },
   toggleTextOn: { color: "#fff" },
@@ -586,15 +508,4 @@ const styles = StyleSheet.create({
   },
   result: { paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: "#f0f0f0" },
   resultName: { fontFamily: fonts.medium, fontSize: 14 },
-  sidePanel: { flexGrow: 0, width: 320, borderLeftWidth: 1, borderLeftColor: "#eee" },
-  bottomPanel: { flexGrow: 0, maxHeight: "30%", borderTopWidth: 1, borderTopColor: "#eee" },
-  panelContent: { padding: 14, gap: 6 },
-  name: { fontFamily: fonts.bold, fontSize: 18 },
-  fact: { fontFamily: fonts.regular, fontSize: 14, color: "#222" },
-  factLabel: { fontFamily: fonts.semiBold },
-  doubt: { fontFamily: fonts.medium, fontSize: 13, color: "#c0392b" },
-  section: { marginTop: 8, gap: 4 },
-  sectionLabel: { fontFamily: fonts.semiBold, fontSize: 12, color: "#999", textTransform: "uppercase" },
-  relative: { paddingVertical: 3 },
-  footer: { marginTop: 18, gap: 10, alignItems: "flex-start" },
 });

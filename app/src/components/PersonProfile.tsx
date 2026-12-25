@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Image, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
-import { api, type FamilyProfile, type FamilyTree, type ProfileFile } from "../api";
+import { api, type Confidence, type FamilyProfile, type FamilyTree, type ProfileFile } from "../api";
 import { fonts } from "../theme";
 import { factText, fullName, lifespan, yearOf } from "../utils/familyTree";
 import { findPlace, type Point } from "../utils/findPlace";
 import { pickUpload, type Upload } from "../utils/pickUpload";
+import NameWithConfidence from "./Confidence";
+import ConfirmAction from "./ConfirmAction";
 import FileViewer from "./FileViewer";
 import MarkToggles from "./MarkToggles";
 import PlaceMap from "./PlaceMap";
@@ -41,6 +43,38 @@ function Writing({ value, empty, action, onSave }: { value: string; empty: strin
       <TouchableOpacity onPress={() => setDraft(value)}>
         <Text style={ui.link}>{value ? "Edit" : action}</Text>
       </TouchableOpacity>
+    </View>
+  );
+}
+
+// Changing how sure we are, and why.
+function Rating({ value, onSave }: { value: Confidence | null | undefined; onSave: (percent: number | null, reason: string) => Promise<boolean> }) {
+  const [draft, setDraft] = useState<{ percent: string; reason: string } | null>(null);
+  if (!draft) {
+    return (
+      <TouchableOpacity onPress={() => setDraft({ percent: value ? String(value.percent) : "", reason: value?.reason ?? "" })}>
+        <Text style={ui.link}>{value ? "Change rating" : "Rate how sure you are"}</Text>
+      </TouchableOpacity>
+    );
+  }
+  const percent = Number(draft.percent);
+  const valid = /^\d{1,3}$/.test(draft.percent.trim()) && percent <= 100;
+  const save = async (p: number | null) => (await onSave(p, p === null ? "" : draft.reason.trim())) && setDraft(null);
+  return (
+    <View style={[styles.form, styles.rating]}>
+      <Field
+        value={draft.percent}
+        onChangeText={(t) => setDraft({ ...draft, percent: t })}
+        placeholder="How sure, 0 to 100"
+        keyboardType="number-pad"
+        maxLength={3}
+      />
+      <Field value={draft.reason} onChangeText={(reason) => setDraft({ ...draft, reason })} placeholder="Why?" multiline />
+      <View style={styles.buttons}>
+        <Button label="Save" disabled={!valid} onPress={() => save(percent)} />
+        <Button quiet label="Cancel" onPress={() => setDraft(null)} />
+        {value ? <Button quiet label="Clear rating" onPress={() => save(null)} /> : null}
+      </View>
     </View>
   );
 }
@@ -238,14 +272,29 @@ export default function PersonProfile({ tree, personId, baseUrl, token, onClose,
                 <Text style={styles.initialsText}>{`${person.given[0] ?? ""}${person.surname[0] ?? ""}`}</Text>
               </View>
             )}
-            <Text style={styles.name}>{fullName(person)}</Text>
-            {lifespan(person) ? <Text style={styles.years}>{lifespan(person)}</Text> : null}
+            <NameWithConfidence
+              key={personId}
+              name={fullName(person)}
+              nameStyle={styles.name}
+              confidence={profile?.confidence}
+              hide={personId === tree.rootId}
+              center
+            >
+              {lifespan(person) ? <Text style={styles.years}>{lifespan(person)}</Text> : null}
+            </NameWithConfidence>
             {person.birth ? <Text style={ui.muted}>Born {factText(person.birth)}</Text> : null}
             {person.death && factText(person.death) ? <Text style={ui.muted}>Died {factText(person.death)}</Text> : null}
             {profile ? (
               <MarkToggles
                 marks={profile.marks ?? []}
                 onToggle={(mark, on) => run(() => api.setPersonMark(baseUrl, token, personId, mark, on))}
+              />
+            ) : null}
+            {profile && personId !== tree.rootId ? (
+              <Rating
+                key={personId}
+                value={profile.confidence}
+                onSave={(percent, reason) => run(() => api.setConfidence(baseUrl, token, personId, percent, reason))}
               />
             ) : null}
           </View>
@@ -327,16 +376,17 @@ export default function PersonProfile({ tree, personId, baseUrl, token, onClose,
                       {e.eventId ? (
                         <View style={styles.buttons}>
                           {e.author !== "You" ? <Text style={ui.muted}>Added by {e.author}</Text> : null}
-                          <TouchableOpacity
-                            onPress={() =>
+                          <ConfirmAction
+                            label="Remove"
+                            warning={`Remove “${e.title}” from the timeline? It can't be brought back.`}
+                            action="Remove entry"
+                            onConfirm={() =>
                               run(async () => {
                                 await api.deleteLifeEvent(baseUrl, token, e.eventId!);
                                 return api.getPersonProfile(baseUrl, token, personId);
                               })
                             }
-                          >
-                            <Text style={ui.danger}>Remove</Text>
-                          </TouchableOpacity>
+                          />
                         </View>
                       ) : null}
                     </View>
@@ -347,7 +397,7 @@ export default function PersonProfile({ tree, personId, baseUrl, token, onClose,
                 <View style={styles.form}>
                   <Field value={event.title} onChangeText={(title) => setEvent({ ...event, title })} placeholder="What happened" />
                   <Field value={event.date} onChangeText={(date) => setEvent({ ...event, date })} placeholder="Date, like 5 Mar 1930 or 1930" />
-                  <Field value={event.place} onChangeText={(place) => setEvent({ ...event, place })} placeholder="Place, like Fort Wayne, Indiana" />
+                  <Field value={event.place} onChangeText={(place) => setEvent({ ...event, place })} placeholder="Place, like Columbus, Ohio" />
                   <Field value={event.details} onChangeText={(details) => setEvent({ ...event, details })} placeholder="Details" multiline />
                   <View style={styles.buttons}>
                     <Button
@@ -446,6 +496,7 @@ const styles = StyleSheet.create({
   },
   form: { gap: 8, alignItems: "stretch" },
   writing: { minHeight: 160 },
+  rating: { alignSelf: "stretch", maxWidth: 440 },
   buttons: { flexDirection: "row", flexWrap: "wrap", gap: 10, alignItems: "center" },
   entry: { flexDirection: "row", gap: 12 },
   when: { width: 92, paddingTop: 2, alignItems: "flex-end" },

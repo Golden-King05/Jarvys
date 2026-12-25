@@ -15,6 +15,7 @@ import { api, type FamilyFile, type FamilyTree } from "../api";
 import { fonts } from "../theme";
 import { fullName, lifespan } from "../utils/familyTree";
 import { pickUpload } from "../utils/pickUpload";
+import ConfirmAction from "./ConfirmAction";
 import PanView from "./PanView";
 import { Button, Field, ui } from "./ui";
 
@@ -65,11 +66,10 @@ export default function FileViewer({ tree, personId, fileId, baseUrl, token, onC
   const [note, setNote] = useState("");
   const [selected, setSelected] = useState<number | null>(null);
   const [editing, setEditing] = useState<{ title: string; date: string; description: string; kind: FamilyFile["kind"] } | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [managing, setManaging] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [adding, setAdding] = useState("");
-  const [confirmPage, setConfirmPage] = useState(false);
   const start = useRef({ x: 0, y: 0, pageX: 0, pageY: 0 });
 
   const attempt = useCallback(async (action: () => Promise<void>) => {
@@ -96,7 +96,6 @@ export default function FileViewer({ tree, personId, fileId, baseUrl, token, onC
     setDrawing(false);
     setDraft(null);
     setMarking(null);
-    setConfirmPage(false);
   };
   const turning = Boolean(file) && file!.page !== page;
 
@@ -267,7 +266,7 @@ export default function FileViewer({ tree, personId, fileId, baseUrl, token, onC
               <Text style={ui.muted}>Names can be highlighted on pictures and scans, not inside PDFs.</Text>
             </View>
           )}
-          <ScrollView style={styles.info} contentContainerStyle={styles.infoContent} keyboardShouldPersistTaps="handled">
+          <ScrollView style={[styles.info, managing && styles.infoTall]} contentContainerStyle={styles.infoContent} keyboardShouldPersistTaps="handled">
             {marking ? (
               <View style={styles.form}>
                 <Text style={styles.section}>Who is this?</Text>
@@ -311,17 +310,18 @@ export default function FileViewer({ tree, personId, fileId, baseUrl, token, onC
                   {file.pages > 1 ? `Page ${h.page} · ` : ""}Marked by {h.author === "You" ? "you" : h.author}
                 </Text>
                 {selected === h.id ? (
-                  <TouchableOpacity
-                    onPress={() =>
+                  <ConfirmAction
+                    label="Remove highlight"
+                    warning="Remove this highlight and its note?"
+                    action="Remove highlight"
+                    onConfirm={() =>
                       attempt(async () => {
                         await api.deleteHighlight(baseUrl, token, h.id);
                         setSelected(null);
                         await load();
                       })
                     }
-                  >
-                    <Text style={ui.danger}>Remove highlight</Text>
-                  </TouchableOpacity>
+                  />
                 ) : null}
               </TouchableOpacity>
             ))}
@@ -374,34 +374,41 @@ export default function FileViewer({ tree, personId, fileId, baseUrl, token, onC
                       <Text style={ui.link}>{adding || "Add pages"}</Text>
                     </TouchableOpacity>
                   ) : null}
-                  {file.pages > 1 ? (
-                    <TouchableOpacity
-                      disabled={turning}
-                      onPress={() => {
-                        if (!confirmPage) return setConfirmPage(true);
-                        attempt(async () => {
-                          const next = await api.deleteFamilyPage(baseUrl, token, fileId, file.page);
-                          setConfirmPage(false);
-                          setFile(next);
-                          setPage(next.page);
-                        });
-                      }}
-                    >
-                      <Text style={ui.danger}>{confirmPage ? "Tap again to remove this page" : "Remove page"}</Text>
-                    </TouchableOpacity>
-                  ) : null}
-                  <TouchableOpacity
-                    onPress={() => {
-                      if (!confirmDelete) return setConfirmDelete(true);
-                      attempt(async () => {
-                        await api.deleteFamilyFile(baseUrl, token, fileId);
-                        onClose();
-                      });
-                    }}
-                  >
-                    <Text style={ui.danger}>{confirmDelete ? "Tap again to delete" : "Delete"}</Text>
+                  <TouchableOpacity onPress={() => setManaging(!managing)}>
+                    <Text style={ui.muted}>{managing ? "Hide options" : "More options"}</Text>
                   </TouchableOpacity>
                 </View>
+                {managing ? (
+                  <View style={styles.manage}>
+                    {file.pages > 1 ? (
+                      <ConfirmAction
+                        key={`page-${page}`}
+                        label={`Remove page ${page}`}
+                        warning={`Remove page ${page} of “${file.title}” and its highlights? This can't be undone.`}
+                        action="Remove page"
+                        disabled={turning}
+                        onConfirm={() =>
+                          attempt(async () => {
+                            const next = await api.deleteFamilyPage(baseUrl, token, fileId, file.page);
+                            setFile(next);
+                            setPage(next.page);
+                          })
+                        }
+                      />
+                    ) : null}
+                    <ConfirmAction
+                      label={file.kind === "document" ? "Delete this document" : "Delete this picture"}
+                      warning={`Delete “${file.title}” from everyone it's attached to? This can't be undone.`}
+                      action="Delete for good"
+                      onConfirm={() =>
+                        attempt(async () => {
+                          await api.deleteFamilyFile(baseUrl, token, fileId);
+                          onClose();
+                        })
+                      }
+                    />
+                  </View>
+                ) : null}
               </>
             )}
           </ScrollView>
@@ -422,8 +429,10 @@ const styles = StyleSheet.create({
   mark: { position: "absolute", backgroundColor: "rgba(255, 214, 0, 0.28)", borderWidth: 1, borderColor: "rgba(180, 140, 0, 0.8)" },
   markOn: { borderWidth: 3, borderColor: "#d35400" },
   info: { flexGrow: 0, maxHeight: "34%", borderTopWidth: 1, borderTopColor: "#eee" },
+  infoTall: { maxHeight: "60%" },
   infoContent: { padding: 14, gap: 8 },
   form: { gap: 8 },
+  manage: { gap: 6, paddingHorizontal: 12, paddingTop: 6, borderTopWidth: 1, borderTopColor: "#f0f0f0" },
   section: { fontFamily: fonts.semiBold, fontSize: 12, color: "#999", textTransform: "uppercase" },
   row: { gap: 2, padding: 8, borderRadius: 8, borderWidth: 1, borderColor: "#eee" },
   rowOn: { borderColor: "#d35400" },

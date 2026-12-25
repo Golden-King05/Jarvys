@@ -176,6 +176,8 @@ export async function runFamilyTreeTool(userId: string, name: string, args: Reco
     return {
       name: nameOf(target),
       note: profile.summary,
+      // How sure we are that this person belongs here; missing means nobody has checked.
+      confidence: profile.confidence ? `${profile.confidence.percent}%: ${profile.confidence.reason}` : undefined,
       story: profile.story.slice(0, 3000),
       timeline: profile.timeline.slice(0, 40).map((e) => [e.date, e.title, e.place, e.details].filter(Boolean).join(" | ")),
       documents: profile.files.map((f) => [f.title, f.date, f.notes || f.description].filter(Boolean).join(" | ")),

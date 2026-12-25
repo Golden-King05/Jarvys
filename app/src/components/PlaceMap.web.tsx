@@ -50,12 +50,12 @@ export default function PlaceMap({ points, focus }: PlaceMapProps) {
       });
       L.marker([p.lat, p.lon], { icon }).bindTooltip(label(p.label)).addTo(layer.current);
     }
-    if (spots.length) map.current.fitBounds(spots, { padding: [30, 30], maxZoom: 9 });
+    if (spots.length) map.current.fitBounds(spots, { padding: [30, 30], maxZoom: 9, animate: false });
   }, [ready, key]);
 
   useEffect(() => {
     const target = points.find((p) => p.n === focus);
-    if (ready && target) map.current?.setView([target.lat, target.lon], 11);
+    if (ready && target) map.current?.setView([target.lat, target.lon], 11, { animate: false });
   }, [focus]);
 
   // Keeps the map's own stacking below anything laid over the page.

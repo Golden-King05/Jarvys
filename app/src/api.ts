@@ -339,8 +339,16 @@ export interface FamilyTreeChange {
 
 export type PersonMark = "story" | "important";
 
+// How sure anyone is that a person belongs where the tree puts them.
+export interface Confidence {
+  percent: number;
+  reason: string;
+  author: string;
+}
+
 export interface FamilyTreeView {
   marks: Record<string, PersonMark[]>;
+  confidence?: Record<string, Confidence>;
   tree: FamilyTree | null;
   helperEmail: string | null;
   jarvysAccess: boolean;
@@ -373,6 +381,7 @@ export interface TimelineEntry {
 
 export interface FamilyProfile {
   marks: PersonMark[];
+  confidence?: Confidence | null;
   personId: string;
   summary: string;
   story: string;
@@ -818,6 +827,10 @@ export const api = {
 
   setPersonMark: (baseUrl: string, token: string, personId: string, mark: PersonMark, on: boolean) =>
     request<FamilyProfile>(baseUrl, `${personPath(personId)}/marks`, { method: "PUT", token, body: { mark, on } }),
+
+  // A null percent takes the rating away.
+  setConfidence: (baseUrl: string, token: string, personId: string, percent: number | null, reason: string) =>
+    request<FamilyProfile>(baseUrl, `${personPath(personId)}/confidence`, { method: "PUT", token, body: { percent, reason } }),
 
   deleteFamilyTree: (baseUrl: string, token: string) =>
     request<{ ok: boolean }>(baseUrl, "/genealogy", { method: "DELETE", token }),

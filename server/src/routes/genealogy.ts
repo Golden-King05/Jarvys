@@ -19,7 +19,7 @@ import { GedcomError, parseGedcomFile } from "../gedcom.js";
 import { asyncHandler } from "../middleware/asyncHandler.js";
 import { requireAuth, type AuthedRequest } from "../middleware/auth.js";
 import { applyEdits, EditError, editSchema, undoEdits } from "../treeEdit.js";
-import { getMarks } from "../profileStore.js";
+import { getConfidences, getMarks } from "../profileStore.js";
 import { profilesRouter } from "./profiles.js";
 
 export const genealogyRouter = Router();
@@ -34,6 +34,7 @@ async function view(ownerId: string) {
     jarvysAccess: stored?.jarvysAccess ?? false,
     changes: await getFamilyTreeChanges(ownerId),
     marks: await getMarks(ownerId),
+    confidence: await getConfidences(ownerId),
   };
 }
 

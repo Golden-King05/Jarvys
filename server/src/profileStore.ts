@@ -65,6 +65,15 @@ await db.executeMultiple(`
     mark TEXT NOT NULL,
     PRIMARY KEY (owner_id, person_id, mark)
   );
+  -- How sure anyone is that a person belongs where the tree puts them.
+  CREATE TABLE IF NOT EXISTS person_confidence (
+    owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    person_id TEXT NOT NULL,
+    percent INTEGER NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',
+    author TEXT NOT NULL,
+    PRIMARY KEY (owner_id, person_id)
+  );
 `);
 
 try {
@@ -93,6 +102,42 @@ export async function setMark(ownerId: string, personId: string, mark: Mark, on:
 }
 
 export type Author = "You" | "Claude" | "Jarvys";
+
+export interface Confidence {
+  percent: number;
+  reason: string;
+  author: string;
+}
+
+export async function getConfidences(ownerId: string): Promise<Record<string, Confidence>> {
+  const found = await db.execute({
+    sql: "SELECT person_id, percent, reason, author FROM person_confidence WHERE owner_id = ?",
+    args: [ownerId],
+  });
+  return Object.fromEntries(
+    found.rows.map((r) => [String(r.person_id), { percent: Number(r.percent), reason: String(r.reason), author: String(r.author) }])
+  );
+}
+
+// A null percent takes the rating away.
+export async function setConfidence(
+  ownerId: string,
+  personId: string,
+  percent: number | null,
+  reason: string,
+  author: Author
+): Promise<void> {
+  await db.execute(
+    percent === null
+      ? { sql: "DELETE FROM person_confidence WHERE owner_id = ? AND person_id = ?", args: [ownerId, personId] }
+      : {
+          sql: `INSERT INTO person_confidence (owner_id, person_id, percent, reason, author) VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(owner_id, person_id) DO UPDATE SET percent = excluded.percent, reason = excluded.reason,
+                  author = excluded.author`,
+          args: [ownerId, personId, percent, reason, author],
+        }
+  );
+}
 
 export async function findPerson(ownerId: string, personId: string): Promise<{ tree: FamilyTree; person: Person } | null> {
   const stored = await getFamilyTree(ownerId);
@@ -204,6 +249,7 @@ export async function getProfile(ownerId: string, tree: FamilyTree, person: Pers
   return {
     personId: person.id,
     marks: (await getMarks(ownerId))[person.id] ?? [],
+    confidence: (await getConfidences(ownerId))[person.id] ?? null,
     summary: row ? String(row.summary) : "",
     story: row ? String(row.story) : "",
     // Offered only after someone else rewrote the text.
