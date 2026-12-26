@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Image, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { api, type Confidence, type FamilyProfile, type FamilyTree, type ProfileFile } from "../api";
 import { fonts } from "../theme";
-import { factText, fullName, lifespan, yearOf } from "../utils/familyTree";
+import { factText, fullName, lifespan, siblingIds, yearOf } from "../utils/familyTree";
 import { findPlace, type Point } from "../utils/findPlace";
 import { pickUpload, type Upload } from "../utils/pickUpload";
 import NameWithConfidence from "./Confidence";
@@ -158,6 +158,7 @@ export default function PersonProfile({ tree, personId, baseUrl, token, onClose,
   const family = [
     { label: "Parents", ids: [person.father, person.mother].filter((id): id is string => Boolean(id)) },
     { label: "Married", ids: person.spouses.map((s) => s.id) },
+    { label: "Siblings", ids: siblingIds(tree, person.id) },
     { label: "Children", ids: person.children },
   ].filter((g) => g.ids.length);
 

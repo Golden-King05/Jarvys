@@ -2,7 +2,7 @@ import React, { useMemo } from "react";
 import Svg, { Circle, G, Path, Text as SvgText } from "react-native-svg";
 import type { FamilyPerson, FamilyTree, PersonMark } from "../api";
 import { fonts } from "../theme";
-import { lifespan } from "../utils/familyTree";
+import { lifespan, siblingIds } from "../utils/familyTree";
 import type { FanLayout } from "../utils/fanLayout";
 import { MARKS } from "../utils/marks";
 
@@ -24,6 +24,7 @@ const LINE_COLORS = [
 ];
 const PARENT_COLORS = ["#bcd6f2", "#f4cfc4"];
 const MIDDLE_COLORS = ["#2c3e50", "#5b3a5e"];
+const SIBLING_COLOR = "#0e7c7b";
 
 // Degrees clockwise from straight up.
 function pointAt(center: number, radius: number, degrees: number) {
@@ -202,6 +203,14 @@ function FanChart({ tree, marks, layout, focusId, spouseId, selectedId, scale, o
         const moreFrom = pointAt(center, outer + 5, from + (to - from) * 0.2);
         const moreTo = pointAt(center, outer + 5, from + (to - from) * 0.8);
 
+        // A dot for someone with brothers or sisters: in a corner of a wide
+        // segment, and at the far end of a narrow one, clear of the name.
+        const hasSiblings = siblingIds(tree, person.id).length > 0;
+        const dotRadius = outer - 5;
+        const dot = curved
+          ? pointAt(center, dotRadius, from + ((7 / dotRadius) * 180) / Math.PI)
+          : pointAt(center, dotRadius, mid);
+
         return (
           <G key={segment.key} onPress={() => onPressPerson(person.id)}>
             <Path d={d} fill={fill} stroke="#fff" strokeWidth={1} />
@@ -210,9 +219,10 @@ function FanChart({ tree, marks, layout, focusId, spouseId, selectedId, scale, o
               x={at.x}
               y={at.y}
               rotation={rotation}
-              width={curved ? Math.min(arc, 150) - 8 : depth - 8}
+              width={curved ? Math.min(arc, 150) - (hasSiblings ? 30 : 8) : depth - (hasSiblings ? 28 : 8)}
               fontSize={fontSize}
             />
+            {hasSiblings ? <Circle cx={dot.x} cy={dot.y} r={3.5} fill={SIBLING_COLOR} stroke="#fff" strokeWidth={1} /> : null}
             {segment.more ? (
               <Path
                 d={`M${moreFrom.x} ${moreFrom.y} A${outer + 5} ${outer + 5} 0 0 1 ${moreTo.x} ${moreTo.y}`}

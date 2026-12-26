@@ -3,7 +3,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import type { Confidence, FamilyFact, FamilyPerson, FamilyTree, PersonMark } from "../api";
 import { fonts } from "../theme";
-import { factText, fullName, lifespan } from "../utils/familyTree";
+import { factText, fullName, lifespan, siblingIds } from "../utils/familyTree";
 import NameWithConfidence from "./Confidence";
 import MarkToggles from "./MarkToggles";
 
@@ -130,6 +130,7 @@ export default function PersonPanel(props: Props) {
                 note: [s.married ? factText(s.married) : "", s.divorced ? "divorced" : ""].filter(Boolean).join(" · "),
               }))
             )}
+            {relatives("Siblings", siblingIds(tree, person.id).map((id) => ({ id })))}
             {relatives("Children", person.children.map((id) => ({ id })))}
             <View style={styles.group}>
               <Text style={styles.label}>Mark on the tree</Text>

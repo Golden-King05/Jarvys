@@ -1,7 +1,19 @@
-import type { FamilyFact, FamilyPerson } from "../api";
+import type { FamilyFact, FamilyPerson, FamilyTree } from "../api";
 
 export function fullName(person: FamilyPerson): string {
   return [person.given, person.surname, person.suffix].filter(Boolean).join(" ") || "Unknown name";
+}
+
+// Everyone else who shares a parent with them, half brothers and sisters included.
+export function siblingIds(tree: FamilyTree, id: string): string[] {
+  const person = tree.people[id];
+  const found = new Set<string>();
+  for (const parent of [person?.father, person?.mother]) {
+    for (const child of (parent && tree.people[parent]?.children) || []) {
+      if (child !== id && tree.people[child]) found.add(child);
+    }
+  }
+  return [...found];
 }
 
 export function yearOf(fact: FamilyFact | undefined): string | undefined {
