@@ -18,6 +18,12 @@ that owns your account and assistant settings, so anything you customize
   a chat screen (type or talk to it, replies can be spoken back), and a
   settings screen that reads/writes the synced account settings.
 
+## Files
+
+The chat takes attachments (up to 10 MB each), can read them (through Gemini)
+and can convert them. ☰ → Tools has the same converter without the chat. The
+list of what turns into what is in `server/src/convert/formats.ts`.
+
 ## Running the server
 
 ```bash

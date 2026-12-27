@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { Router } from "express";
 import { z } from "zod";
+import { plainConversion } from "../fileChat.js";
+import { getFile, type FileMeta, type StoredFile } from "../fileStore.js";
 import { db, saveMapPointsFromSearch, type AssistantSettingsRow, type ChatMessageRow } from "../db.js";
 import { getAssistantReply, transcribeAudio, type MapData, type Provider } from "../llm.js";
 import { asyncHandler } from "../middleware/asyncHandler.js";
@@ -52,10 +54,11 @@ async function saveChatMessage(
   content: string,
   mapData?: MapData | null,
   toolsUsed?: string[],
-  toolsFailed?: string[]
+  toolsFailed?: string[],
+  attachments?: FileMeta[]
 ) {
   await db.execute({
-    sql: "INSERT INTO chat_messages (id, user_id, role, content, map_data_json, tools_used_json, tools_failed_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    sql: "INSERT INTO chat_messages (id, user_id, role, content, map_data_json, tools_used_json, tools_failed_json, attachments_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     args: [
       randomUUID(),
       userId,
@@ -64,8 +67,21 @@ async function saveChatMessage(
       mapData ? JSON.stringify(mapData) : null,
       toolsUsed && toolsUsed.length > 0 ? JSON.stringify(toolsUsed) : null,
       toolsFailed && toolsFailed.length > 0 ? JSON.stringify(toolsFailed) : null,
+      attachments?.length ? JSON.stringify(attachments.map(({ id, name, mime, size }) => ({ id, name, mime, size }))) : null,
     ],
   });
+}
+
+const attachmentsOf = (row: ChatMessageRow): FileMeta[] => (row.attachments_json ? JSON.parse(row.attachments_json) : []);
+
+// Loads the named files, skipping any that are no longer saved.
+async function loadFiles(userId: string, ids: string[]): Promise<StoredFile[]> {
+  const files: StoredFile[] = [];
+  for (const id of ids) {
+    const file = await getFile(userId, id);
+    if (file) files.push(file);
+  }
+  return files;
 }
 
 // The assistant's own place/landmark searches double as a growing personal
@@ -159,19 +175,25 @@ assistantRouter.get(
         mapData: r.map_data_json ? JSON.parse(r.map_data_json) : null,
         toolsUsed: r.tools_used_json ? JSON.parse(r.tools_used_json) : [],
         toolsFailed: r.tools_failed_json ? JSON.parse(r.tools_failed_json) : [],
+        attachments: attachmentsOf(r),
       })),
     });
   })
 );
 
 const chatSchema = z.object({
-  message: z.string().min(1).max(4000),
+  message: z.string().max(4000),
   forceReasoningEffort: z.enum(["default", "none"]).optional(),
+  // Files sent with this message.
+  fileIds: z.array(z.string().max(64)).max(5).optional(),
+  // Earlier files the app shows as still being talked about. Nothing is read
+  // unless the app names it here, so the user can see and close it.
+  contextFileIds: z.array(z.string().max(64)).max(5).optional(),
 });
 
 assistantRouter.post("/chat", async (req: AuthedRequest, res) => {
   const parsed = chatSchema.safeParse(req.body);
-  if (!parsed.success) {
+  if (!parsed.success || (!parsed.data.message.trim() && !parsed.data.fileIds?.length)) {
     return res.status(400).json({ error: "message is required" });
   }
 
@@ -179,23 +201,62 @@ assistantRouter.post("/chat", async (req: AuthedRequest, res) => {
   const historyRows = await getChatHistory(req.userId!);
 
   try {
-    const result = await getAssistantReply({
-      userId: req.userId!,
-      assistantName: row!.assistant_name,
-      instructions: row!.instructions,
-      message: parsed.data.message,
-      history: historyRows.map((r) => ({ role: r.role, content: r.content })),
-      forceReasoningEffort: parsed.data.forceReasoningEffort,
-      preferredProvider: row!.preferred_provider as Provider,
-    });
+    const ids = parsed.data.fileIds ?? [];
+    const message = parsed.data.message.trim() || "Take a look at this and tell me what it is.";
+    const files = await loadFiles(req.userId!, ids.length ? ids : (parsed.data.contextFileIds ?? []));
+    if (ids.length && files.length < ids.length) {
+      return res.status(400).json({ error: "That file is no longer saved. Attach it again." });
+    }
+    const uploaded = ids.length ? files.map(({ id, name, mime, size }) => ({ id, name, mime, size })) : [];
+    const save = async (reply: string, result?: Awaited<ReturnType<typeof getAssistantReply>>, made?: FileMeta[]) => {
+      await saveChatMessage(req.userId!, "user", parsed.data.message.trim(), null, undefined, undefined, uploaded);
+      await saveChatMessage(req.userId!, "assistant", reply, result?.mapData, result?.toolsUsed, result?.toolsFailed, made);
+    };
+
+    // A simple "make this a PDF" is done directly, without using any AI allowance.
+    const plain = await plainConversion(req.userId!, message, files);
+    if (plain) {
+      await save(plain.reply, undefined, plain.outputs);
+      return res.json({
+        reply: plain.reply,
+        attachments: plain.outputs,
+        usage: null,
+        compressed: false,
+        droppedMessages: 0,
+        rateLimit: null,
+        thinkingRequest: null,
+        provider: null,
+        providerNote: null,
+        mapData: null,
+        layerCommand: null,
+        toolsUsed: [],
+        toolsFailed: [],
+      });
+    }
+
+    const result = await getAssistantReply(
+      {
+        userId: req.userId!,
+        assistantName: row!.assistant_name,
+        instructions: row!.instructions,
+        message,
+        // Earlier messages say which files came with them.
+        history: historyRows.map((r) => {
+          const names = attachmentsOf(r).map((a) => a.name);
+          return { role: r.role, content: names.length ? `${r.content}\n[Files: ${names.join(", ")}]`.trim() : r.content };
+        }),
+        forceReasoningEffort: parsed.data.forceReasoningEffort,
+        preferredProvider: row!.preferred_provider as Provider,
+      },
+      files
+    );
 
     // A thinkingRequest means the model wants to ask before it answers —
     // nothing to save yet, since there's no real answer. The client
     // re-sends this same message with forceReasoningEffort once the user
     // picks yes/no, and that follow-up call is what actually gets saved.
     if (!result.thinkingRequest) {
-      await saveChatMessage(req.userId!, "user", parsed.data.message);
-      await saveChatMessage(req.userId!, "assistant", result.reply!, result.mapData, result.toolsUsed, result.toolsFailed);
+      await save(result.reply!, result, result.attachments);
       await backupMapData(req.userId!, result.mapData);
     }
 

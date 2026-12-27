@@ -48,7 +48,7 @@ export async function pickItemPhotoFromCamera(): Promise<PickedPhoto | null> {
 // Safari) — indistinguishable from an actual Mac except that only a
 // touch-capable device has multiple touch points, so that's the tell for
 // "this is really iOS" once the classic iPhone/iPad UA regex misses it.
-function isIOS(): boolean {
+export function isIOS(): boolean {
   if (typeof navigator === "undefined") return false;
   return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 }

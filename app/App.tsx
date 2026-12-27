@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from "react";
 import { ActivityIndicator, Platform, SafeAreaView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
 import { StatusBar } from "expo-status-bar";
 import {
   useFonts,
@@ -11,6 +10,7 @@ import {
 } from "@expo-google-fonts/inter";
 import { AuthProvider, useAuth } from "./src/AuthContext";
 import { fonts } from "./src/theme";
+import MainMenu from "./src/components/MainMenu";
 import type { LayerCommand, MapData } from "./src/api";
 import type { BaseLayerKind } from "./src/utils/baseLayer";
 import LoginScreen from "./src/screens/LoginScreen";
@@ -20,8 +20,9 @@ import InventoryScreen from "./src/screens/InventoryScreen";
 import JlosmeScreen from "./src/screens/JlosmeScreen";
 import MapScreen from "./src/screens/MapScreen";
 import SettingsScreen from "./src/screens/SettingsScreen";
+import ToolsScreen from "./src/screens/ToolsScreen";
 
-type Tab = "chat" | "map" | "editor" | "genealogy" | "inventory" | "settings";
+type Tab = "chat" | "map" | "editor" | "genealogy" | "inventory" | "tools" | "settings";
 
 function AuthedApp() {
   const [tab, setTab] = useState<Tab>("chat");
@@ -73,22 +74,7 @@ function AuthedApp() {
             <Text style={tab === "genealogy" ? styles.tabActive : styles.tab}>Genealogy</Text>
           </TouchableOpacity>
         </View>
-        <View style={styles.tabGroup}>
-          <TouchableOpacity onPress={() => setTab("inventory")} hitSlop={8}>
-            <Ionicons
-              name={tab === "inventory" ? "barcode" : "barcode-outline"}
-              size={22}
-              color={tab === "inventory" ? "#000" : "#888"}
-            />
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => setTab("settings")} hitSlop={8}>
-            <Ionicons
-              name={tab === "settings" ? "settings" : "settings-outline"}
-              size={20}
-              color={tab === "settings" ? "#000" : "#888"}
-            />
-          </TouchableOpacity>
-        </View>
+        <MainMenu current={tab} onPick={setTab} />
       </View>
       <View style={styles.flex}>
         <View style={[styles.flex, tab !== "chat" && styles.hidden]}>
@@ -130,6 +116,7 @@ function AuthedApp() {
           </View>
         ) : null}
         {tab === "inventory" ? <InventoryScreen /> : null}
+        {tab === "tools" ? <ToolsScreen /> : null}
         {tab === "settings" ? <SettingsScreen /> : null}
       </View>
     </View>

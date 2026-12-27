@@ -19,13 +19,18 @@ import {
   useAudioRecorder,
   useAudioRecorderState,
 } from "expo-audio";
-import { api, type LayerCommand, type MapData, type Provider } from "../api";
+import { Ionicons } from "@expo/vector-icons";
+import { api, type ChatFile, type LayerCommand, type MapData, type Provider } from "../api";
 import { useAuth } from "../AuthContext";
 import { readRecordingAsBase64, speak, stopSpeaking } from "../voice";
 import { fonts } from "../theme";
 import RingChart from "../components/RingChart";
 import InlineMapCard from "../components/InlineMapCard";
 import ApiUsedBadge from "../components/ApiUsedBadge";
+import FileChip from "../components/FileChip";
+import { pickFiles, sizeLabel, type PickedFile } from "../utils/files";
+
+const MAX_ATTACHED = 5;
 
 interface Message {
   from: "you" | "assistant" | "system";
@@ -33,6 +38,11 @@ interface Message {
   mapData?: MapData | null;
   toolsUsed?: string[];
   toolsFailed?: string[];
+  files?: ChatFile[];
+  // Chosen but not yet uploaded, kept so a failed send can be retried.
+  picked?: PickedFile[];
+  // Earlier files this message was asked about.
+  about?: ChatFile[];
 }
 
 interface UsageState {
@@ -79,6 +89,9 @@ interface HomeScreenProps {
 export default function HomeScreen({ onMapData, verifySignal, onLayerCommand }: HomeScreenProps) {
   const { baseUrl, token, serverStatus } = useAuth();
   const [input, setInput] = useState("");
+  const [attached, setAttached] = useState<PickedFile[]>([]);
+  // The last files sent, which follow-up messages are about until closed.
+  const [pinned, setPinned] = useState<ChatFile[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -117,6 +130,7 @@ export default function HomeScreen({ onMapData, verifySignal, onLayerCommand }: 
             mapData: m.mapData,
             toolsUsed: m.toolsUsed,
             toolsFailed: m.toolsFailed,
+            files: m.attachments,
           }))
         );
       })
@@ -126,9 +140,13 @@ export default function HomeScreen({ onMapData, verifySignal, onLayerCommand }: 
 
   // Sends `text` to the assistant and applies whatever comes back — a normal
   // reply, or a request to think harder first (handled by the caller).
-  async function requestReply(text: string, forceReasoningEffort?: "default" | "none") {
+  async function requestReply(
+    text: string,
+    files: { fileIds?: string[]; contextFileIds?: string[] } = {},
+    forceReasoningEffort?: "default" | "none"
+  ) {
     if (!token) return;
-    const result = await api.chat(baseUrl, token, text, forceReasoningEffort);
+    const result = await api.chat(baseUrl, token, text, forceReasoningEffort, files);
 
     if (result.thinkingRequest) {
       setPendingThinking({ originalMessage: text, reason: result.thinkingRequest.reason });
@@ -154,6 +172,7 @@ export default function HomeScreen({ onMapData, verifySignal, onLayerCommand }: 
         mapData: result.mapData,
         toolsUsed: result.toolsUsed,
         toolsFailed: result.toolsFailed,
+        files: result.attachments,
       },
     ]);
     if (!muted) speak(result.reply!);
@@ -179,16 +198,23 @@ export default function HomeScreen({ onMapData, verifySignal, onLayerCommand }: 
     }
   }
 
-  async function sendMessage(text: string) {
-    if (!text.trim() || !token) return;
+  // Uploads whatever is waiting on the message at `index`, then asks for a reply.
+  async function deliver(index: number, message: Message) {
+    if (!token) return;
     setError(null);
-    setPendingThinking(null);
-    const index = messages.length; // where the new "you" message will land
-    setMessages((prev) => [...prev, { from: "you", text }]);
     setFailedMessageIndex(null);
     setThinking(true);
     try {
-      await requestReply(text);
+      let files = message.files ?? [];
+      if (message.picked?.length) {
+        const uploaded: ChatFile[] = [];
+        // One at a time, so a phone on a slow connection copes.
+        for (const f of message.picked) uploaded.push(await api.uploadFile(baseUrl, token, f.name, f.base64));
+        files = uploaded;
+        setMessages((prev) => prev.map((m, i) => (i === index ? { ...m, picked: undefined, files } : m)));
+      }
+      if (files.length) setPinned(files);
+      await requestReply(message.text, files.length ? { fileIds: files.map((f) => f.id) } : { contextFileIds: message.about?.map((f) => f.id) });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to send message");
       setFailedMessageIndex(index);
@@ -197,22 +223,36 @@ export default function HomeScreen({ onMapData, verifySignal, onLayerCommand }: 
     }
   }
 
+  async function sendMessage(text: string, picked: PickedFile[] = []) {
+    if ((!text.trim() && !picked.length) || !token) return;
+    setPendingThinking(null);
+    const index = messages.length; // where the new "you" message will land
+    const message: Message = {
+      from: "you",
+      text,
+      picked: picked.length ? picked : undefined,
+      about: picked.length || !pinned.length ? undefined : pinned,
+    };
+    setMessages((prev) => [...prev, message]);
+    await deliver(index, message);
+  }
+
   // Re-sends an already-shown "you" message without adding a duplicate —
   // the message is already in the list, only the failed attempt to answer
   // it needs retrying.
   async function retryMessage(index: number) {
-    const text = messages[index]?.text;
-    if (!text || !token) return;
+    const message = messages[index];
+    if (message) await deliver(index, message);
+  }
+
+  async function attach() {
     setError(null);
-    setFailedMessageIndex(null);
-    setThinking(true);
     try {
-      await requestReply(text);
+      const picked = await pickFiles(true);
+      if (attached.length + picked.length > MAX_ATTACHED) setError(`Up to ${MAX_ATTACHED} files at a time.`);
+      setAttached((prev) => [...prev, ...picked].slice(0, MAX_ATTACHED));
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to send message");
-      setFailedMessageIndex(index);
-    } finally {
-      setThinking(false);
+      setError(e instanceof Error ? e.message : "Couldn't open that file");
     }
   }
 
@@ -231,7 +271,7 @@ export default function HomeScreen({ onMapData, verifySignal, onLayerCommand }: 
     const { originalMessage } = pendingThinking;
     setPendingThinking(null);
     try {
-      await requestReply(originalMessage, choice);
+      await requestReply(originalMessage, {}, choice);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to send message");
     } finally {
@@ -240,10 +280,13 @@ export default function HomeScreen({ onMapData, verifySignal, onLayerCommand }: 
   }
 
   async function send() {
-    if (!input.trim()) return;
+    // One message at a time: a second send would land on the same spot.
+    if ((!input.trim() && !attached.length) || thinking) return;
     const text = input.trim();
+    const files = attached;
     setInput("");
-    await sendMessage(text);
+    setAttached([]);
+    await sendMessage(text, files);
   }
 
   async function toggleRecording() {
@@ -411,6 +454,12 @@ export default function HomeScreen({ onMapData, verifySignal, onLayerCommand }: 
               {m.from === "you" ? "You: " : ""}
               {renderFormattedText(m.text)}
             </Text>
+            {m.files?.map((f) => <FileChip key={f.id} file={f} />)}
+            {m.picked?.map((f, n) => (
+              <Text key={n} style={styles.system}>
+                📎 {f.name}
+              </Text>
+            ))}
             {i === failedMessageIndex && !thinking ? (
               <TouchableOpacity style={styles.retryButton} onPress={() => retryMessage(i)} hitSlop={8}>
                 <Text style={styles.retryButtonText}>↻ Retry</Text>
@@ -472,12 +521,42 @@ export default function HomeScreen({ onMapData, verifySignal, onLayerCommand }: 
         <Button title={muted ? "Unmute replies" : "Mute replies"} onPress={toggleMuted} />
       </View>
 
+      {attached.length ? (
+        <View style={styles.attachedRow}>
+          {attached.map((f, i) => (
+            <TouchableOpacity
+              key={i}
+              style={styles.attached}
+              onPress={() => setAttached((prev) => prev.filter((_, n) => n !== i))}
+              accessibilityLabel={`Remove ${f.name}`}
+            >
+              <Text style={styles.attachedText} numberOfLines={1}>
+                {f.name} · {sizeLabel(f.size)}
+              </Text>
+              <Ionicons name="close" size={14} color="#555" />
+            </TouchableOpacity>
+          ))}
+        </View>
+      ) : pinned.length ? (
+        <View style={styles.attachedRow}>
+          <TouchableOpacity style={styles.attached} onPress={() => setPinned([])} accessibilityLabel="Stop asking about these files">
+            <Text style={styles.attachedText} numberOfLines={1}>
+              Still looking at {pinned.map((f) => f.name).join(", ")}
+            </Text>
+            <Ionicons name="close" size={14} color="#555" />
+          </TouchableOpacity>
+        </View>
+      ) : null}
+
       <View style={styles.inputRow}>
+        <TouchableOpacity style={styles.statsButton} onPress={attach} accessibilityLabel="Attach a file or picture">
+          <Ionicons name="attach" size={22} color="#333" />
+        </TouchableOpacity>
         <TextInput
           style={styles.input}
           value={input}
           onChangeText={setInput}
-          placeholder="Or type a message"
+          placeholder={attached.length ? "What should I do with it?" : "Or type a message"}
           onSubmitEditing={send}
         />
         <TouchableOpacity style={styles.statsButton} onPress={() => setShowStats(true)}>
@@ -592,8 +671,22 @@ const styles = StyleSheet.create({
     padding: 12,
     gap: 8,
   },
+  attachedRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingHorizontal: 12, paddingTop: 4 },
+  attached: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    maxWidth: "100%",
+    backgroundColor: "#f0f0f0",
+    borderRadius: 14,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  attachedText: { fontFamily: fonts.medium, fontSize: 12, color: "#333", flexShrink: 1 },
   input: {
     fontFamily: fonts.regular,
+    // Lets the box shrink on a narrow phone so Send stays on screen.
+    minWidth: 0,
     flex: 1,
     borderWidth: 1,
     borderColor: "#ccc",

@@ -339,6 +339,7 @@ interface GeminiFunctionResponse {
 
 interface GeminiPart {
   text?: string;
+  inlineData?: { mimeType: string; data: string };
   functionCall?: GeminiFunctionCall;
   functionResponse?: GeminiFunctionResponse;
 }
@@ -966,6 +967,8 @@ export async function getGeminiReply(params: {
   thinking: boolean;
   familyTree: boolean;
   familyFocus: boolean;
+  // Files to read with this message, and the tool that converts them.
+  files?: { parts: GeminiPart[]; declaration: object; convert: (args: Record<string, unknown>) => Promise<object> };
 }): Promise<ChatResult> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
@@ -991,7 +994,7 @@ export async function getGeminiReply(params: {
       role: turn.role === "assistant" ? "model" : "user",
       parts: [{ text: turn.content }],
     })),
-    { role: "user", parts: [{ text: params.message }] },
+    { role: "user", parts: [...(params.files?.parts ?? []), { text: params.message }] },
   ];
 
   let usageTotals = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
@@ -1012,7 +1015,7 @@ export async function getGeminiReply(params: {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       // A request that never comes back should hand over to the other model.
-      signal: AbortSignal.timeout(params.thinking ? 90_000 : 30_000),
+      signal: AbortSignal.timeout(params.thinking || params.files ? 90_000 : 30_000),
       body: JSON.stringify({
         contents,
         systemInstruction: { parts: [{ text: params.systemPrompt }] },
@@ -1023,6 +1026,7 @@ export async function getGeminiReply(params: {
                 (f) => !params.familyFocus || f.name === "search_wikipedia" || f.name === "search_web"
               ),
               ...(params.familyTree ? FAMILY_TREE_TOOLS : []),
+              ...(params.files ? [params.files.declaration] : []),
             ],
           },
         ],
@@ -1096,7 +1100,10 @@ export async function getGeminiReply(params: {
     contents.push({ role: "model", parts });
     const responses: GeminiPart[] = [];
     for (const call of calls) {
-      const { result, mapData: toolMapData, layerCommand: toolLayerCommand } = await executeTool(call, params.userId, calledTools);
+      const { result, mapData: toolMapData, layerCommand: toolLayerCommand } =
+        call.name === "convert_file" && params.files
+          ? { result: await params.files.convert(call.args ?? {}), mapData: null, layerCommand: undefined }
+          : await executeTool(call, params.userId, calledTools);
       calledTools.add(call.name);
       if (didToolCallFail(call.name, result)) {
         toolsFailed.add(call.name);

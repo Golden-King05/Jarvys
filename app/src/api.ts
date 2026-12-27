@@ -202,7 +202,24 @@ export interface InventoryItem {
   createdAt: string;
 }
 
+export interface ChatFile {
+  id: string;
+  name: string;
+  mime: string;
+  size: number;
+}
+
+export interface FileFormat {
+  ext: string;
+  label: string;
+  category: string;
+  mime: string;
+  to: string[];
+}
+
 export interface ChatResponse {
+  // Files made while answering, such as a converted copy.
+  attachments?: ChatFile[];
   reply: string | null;
   usage: ChatUsage | null;
   compressed: boolean;
@@ -223,6 +240,7 @@ export interface ChatResponse {
 }
 
 export interface StoredMessage {
+  attachments?: ChatFile[];
   role: "user" | "assistant";
   content: string;
   createdAt: string;
@@ -493,11 +511,35 @@ export const api = {
       body: patch,
     }),
 
-  chat: (baseUrl: string, token: string, message: string, forceReasoningEffort?: "default" | "none") =>
+  chat: (
+    baseUrl: string,
+    token: string,
+    message: string,
+    forceReasoningEffort?: "default" | "none",
+    files: { fileIds?: string[]; contextFileIds?: string[] } = {}
+  ) =>
     request<ChatResponse>(baseUrl, "/assistant/chat", {
       method: "POST",
       token,
-      body: { message, forceReasoningEffort },
+      body: { message, forceReasoningEffort, ...files },
+      // Reading or converting a file can take a while.
+      timeoutMs: 180000,
+    }),
+
+  uploadFile: (baseUrl: string, token: string, name: string, dataBase64: string) =>
+    request<ChatFile>(baseUrl, "/files", { method: "POST", token, body: { name, dataBase64 }, timeoutMs: 180000 }),
+
+  getFile: (baseUrl: string, token: string, id: string) =>
+    request<{ name: string; mime: string; size: number; dataBase64: string }>(baseUrl, `/files/${id}`, { token, timeoutMs: 180000 }),
+
+  getFormats: (baseUrl: string, token: string) => request<{ formats: FileFormat[] }>(baseUrl, "/files/formats", { token }),
+
+  convertFile: (baseUrl: string, token: string, name: string, dataBase64: string, to: string) =>
+    request<{ name: string; mime: string; size: number; dataBase64: string }>(baseUrl, "/files/convert", {
+      method: "POST",
+      token,
+      body: { name, dataBase64, to },
+      timeoutMs: 180000,
     }),
 
   getMessages: (baseUrl: string, token: string) =>

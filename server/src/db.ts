@@ -151,13 +151,26 @@ await db.executeMultiple(`
 // add them for databases created before these columns existed. SQLite has
 // no "ADD COLUMN IF NOT EXISTS", so ignore the one error that means it's
 // already there.
-for (const column of ["map_data_json", "tools_used_json", "tools_failed_json"]) {
+for (const column of ["map_data_json", "tools_used_json", "tools_failed_json", "attachments_json"]) {
   try {
     await db.execute(`ALTER TABLE chat_messages ADD COLUMN ${column} TEXT`);
   } catch (err) {
     if (!(err instanceof Error) || !/duplicate column/i.test(err.message)) throw err;
   }
 }
+
+// Files uploaded or made in the chat. Only the newest are kept (see fileStore.ts).
+await db.execute(`
+  CREATE TABLE IF NOT EXISTS chat_files (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    data BLOB NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )
+`);
 
 // Bumped on a password change, which invalidates every token signed before it.
 try {
@@ -233,6 +246,7 @@ export interface ChatMessageRow {
   map_data_json: string | null;
   tools_used_json: string | null;
   tools_failed_json: string | null;
+  attachments_json: string | null;
   created_at: string;
 }
 
