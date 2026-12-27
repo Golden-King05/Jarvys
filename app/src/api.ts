@@ -1,3 +1,4 @@
+import { Platform } from "react-native";
 export class ApiError extends Error {}
 
 export interface AssistantSettings {
@@ -215,6 +216,7 @@ export interface FileFormat {
   category: string;
   mime: string;
   to: string[];
+  maxMb: number;
 }
 
 export interface ChatResponse {
@@ -534,13 +536,45 @@ export const api = {
 
   getFormats: (baseUrl: string, token: string) => request<{ formats: FileFormat[] }>(baseUrl, "/files/formats", { token }),
 
-  convertFile: (baseUrl: string, token: string, name: string, dataBase64: string, to: string) =>
-    request<{ name: string; mime: string; size: number; dataBase64: string }>(baseUrl, "/files/convert", {
-      method: "POST",
-      token,
-      body: { name, dataBase64, to },
-      timeoutMs: 180000,
-    }),
+  // Sent and received as plain bytes, so large files fit.
+  convertFile: async (
+    baseUrl: string,
+    token: string,
+    name: string,
+    body: Blob | Uint8Array,
+    to: string
+  ): Promise<{ name: string; mime: string; size: number } & ({ blob: Blob } | { bytes: Uint8Array })> => {
+    let res: Response;
+    try {
+      res = await fetch(`${baseUrl}/files/convert`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/octet-stream",
+          Authorization: `Bearer ${token}`,
+          "X-File-Name": encodeURIComponent(name),
+          "X-Convert-To": to,
+        },
+        body: body as BodyInit,
+        // A big file on a slow connection, then a slow conversion.
+        signal: AbortSignal.timeout(12 * 60_000),
+      });
+    } catch {
+      throw new ApiError("The connection dropped before it finished. Check your signal and try again.");
+    }
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (data.code === "session_expired") onSessionEnded?.(token);
+      throw new ApiError(data.error ?? "The server couldn't finish that one. It may be too big for it.");
+    }
+    const made = decodeURIComponent(res.headers.get("x-file-name") ?? `converted.${to}`);
+    const mime = res.headers.get("content-type")?.split(";")[0] ?? "application/octet-stream";
+    if (Platform.OS === "web") {
+      const blob = await res.blob();
+      return { name: made, mime, size: blob.size, blob };
+    }
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    return { name: made, mime, size: bytes.length, bytes };
+  },
 
   getMessages: (baseUrl: string, token: string) =>
     request<{ messages: StoredMessage[] }>(baseUrl, "/assistant/messages", { token }),

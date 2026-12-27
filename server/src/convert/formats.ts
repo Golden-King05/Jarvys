@@ -9,6 +9,8 @@ export interface Format {
   category: Category;
   mime: string;
   to: string[];
+  // Largest file the Tools screen takes. The chat has its own, smaller limit.
+  maxMb: number;
 }
 
 const PICTURES_OUT = ["jpg", "png", "webp", "gif", "tiff", "avif", "pdf"];
@@ -16,7 +18,13 @@ const AUDIO_OUT = ["mp3", "wav", "m4a", "ogg", "flac"];
 
 const without = (list: string[], ext: string) => list.filter((e) => e !== ext);
 
+// Measured for a server with 512 MB of memory: text and spreadsheets take many
+// times their size to work on, while pictures and recordings don't.
+const maxMbFor = (category: Category, ext: string) =>
+  ext === "docx" ? 25 : category === "Spreadsheets" ? 3 : category === "Documents" && ext !== "pdf" ? 2 : 50;
+
 const make = (category: Category, ext: string, label: string, mime: string, to: string[]): Format => ({
+  maxMb: maxMbFor(category, ext),
   ext,
   label,
   category,

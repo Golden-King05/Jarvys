@@ -21,7 +21,8 @@ that owns your account and assistant settings, so anything you customize
 ## Files
 
 The chat takes attachments (up to 10 MB each), can read them (through Gemini)
-and can convert them. ☰ → Tools has the same converter without the chat. The
+and can convert them. ☰ → Tools has the same converter without the chat or any
+AI, with higher size limits (up to 50 MB, depending on the type). The
 list of what turns into what is in `server/src/convert/formats.ts`.
 
 ## Running the server

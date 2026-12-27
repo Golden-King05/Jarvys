@@ -16,7 +16,9 @@ export interface Converted extends FileData {
 
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_UNZIPPED_BYTES = 120 * 1024 * 1024;
-const MAX_PIXELS = 60_000_000;
+const MAX_UNZIPPED_SHEET_BYTES = 30 * 1024 * 1024;
+// Covers a full-size iPhone photo.
+const MAX_PIXELS = 26_000_000;
 const MAX_PDF_PAGES = 30;
 
 // A message meant for the person, as opposed to a crash.
@@ -28,7 +30,7 @@ const stem = (name: string) => name.replace(/\.[a-z0-9]{1,8}$/i, "") || "file";
 let line: Promise<unknown> = Promise.resolve();
 let waiting = 0;
 export function inTurn<T>(job: () => Promise<T>): Promise<T> {
-  if (waiting >= 6) return Promise.reject(new ConvertError("The converter is busy. Try again in a moment."));
+  if (waiting >= 3) return Promise.reject(new ConvertError("The converter is busy. Try again in a moment."));
   waiting++;
   const result = line.then(job);
   line = result.catch(() => {}).finally(() => waiting--);
@@ -36,13 +38,13 @@ export function inTurn<T>(job: () => Promise<T>): Promise<T> {
 }
 
 // Word and Excel files are zips, and a tiny zip can unpack into gigabytes.
-async function checkZip(data: Buffer) {
+async function checkZip(data: Buffer, limit = MAX_UNZIPPED_BYTES) {
   const { default: JSZip } = await import("jszip");
   const zip = await JSZip.loadAsync(data).catch(() => {
     throw new ConvertError("That file is damaged, or isn't really a Word or Excel file.");
   });
   const total = Object.values(zip.files).reduce((sum, f) => sum + ((f as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize ?? 0), 0);
-  if (total > MAX_UNZIPPED_BYTES) throw new ConvertError("That file is too big once unpacked.");
+  if (total > limit) throw new ConvertError("That file is too big once unpacked.");
 }
 
 async function zipUp(files: FileData[], name: string): Promise<Converted> {
@@ -52,9 +54,17 @@ async function zipUp(files: FileData[], name: string): Promise<Converted> {
   return { name: `${name}.zip`, mime: ZIP_MIME, data: await zip.generateAsync({ type: "nodebuffer" }) };
 }
 
+// The picture library, set up to keep memory low on a small server.
+async function pictureTool() {
+  const sharp = (await import("sharp")).default;
+  sharp.cache(false);
+  sharp.concurrency(1);
+  return sharp;
+}
+
 // A picture as an upright JPEG or PNG, whatever it started as.
 export async function normalPicture(data: Buffer, from: string, maxSide?: number): Promise<{ data: Buffer; kind: "jpg" | "png"; width: number; height: number }> {
-  const sharp = (await import("sharp")).default;
+  const sharp = await pictureTool();
   let source = data;
   if (from === "heic") {
     const { default: heic } = await import("heic-convert");
@@ -90,7 +100,7 @@ async function picturesToPdf(pictures: { data: Buffer; width: number; height: nu
 }
 
 async function convertPicture(file: FileData, from: Format, to: Format): Promise<Buffer> {
-  const sharp = (await import("sharp")).default;
+  const sharp = await pictureTool();
   if (to.ext === "pdf") return picturesToPdf([await normalPicture(file.data, from.ext)]);
   const animated = (from.ext === "gif" || from.ext === "webp") && (to.ext === "gif" || to.ext === "webp");
   const source = from.ext === "heic" ? (await normalPicture(file.data, from.ext)).data : file.data;
@@ -98,10 +108,11 @@ async function convertPicture(file: FileData, from: Format, to: Format): Promise
   if (!animated) picture = picture.rotate();
   if (to.ext === "jpg") return picture.flatten({ background: "#fff" }).jpeg({ quality: 90 }).toBuffer();
   if (to.ext === "png") return picture.png().toBuffer();
-  if (to.ext === "webp") return picture.webp({ quality: 88 }).toBuffer();
+  if (to.ext === "webp") return picture.webp({ quality: 85, effort: 2 }).toBuffer();
   if (to.ext === "gif") return picture.gif().toBuffer();
   if (to.ext === "tiff") return picture.tiff({ compression: "lzw" }).toBuffer();
-  return picture.avif({ quality: 60, effort: 2 }).toBuffer();
+  // AVIF is very hungry to make, so large pictures are scaled down a little.
+  return picture.resize({ width: 3000, height: 3000, fit: "inside", withoutEnlargement: true }).avif({ quality: 60, effort: 1 }).toBuffer();
 }
 
 export async function pdfPages(data: Buffer): Promise<string[]> {
@@ -117,22 +128,32 @@ export async function pdfPages(data: Buffer): Promise<string[]> {
 
 async function convertPdfToPictures(file: FileData, to: Format): Promise<Converted> {
   const { getDocumentProxy, renderPageAsImage } = await import("unpdf");
+  const canvasImport = () => import("@napi-rs/canvas");
   const pdf = await getDocumentProxy(new Uint8Array(file.data)).catch(() => {
     throw new ConvertError("That PDF couldn't be opened. It may be damaged or password protected.");
   });
-  const count = pdf.numPages;
-  await pdf.cleanup();
-  if (count > MAX_PDF_PAGES) throw new ConvertError(`That PDF has ${count} pages. I can turn up to ${MAX_PDF_PAGES} into pictures.`);
-  const sharp = (await import("sharp")).default;
-  const pages: FileData[] = [];
-  for (let page = 1; page <= count; page++) {
-    const png = await renderPageAsImage(new Uint8Array(file.data), page, { canvasImport: () => import("@napi-rs/canvas"), scale: 2 });
-    const image = sharp(Buffer.from(png)).flatten({ background: "#fff" });
-    const data = await (to.ext === "jpg" ? image.jpeg({ quality: 88 }) : image.png()).toBuffer();
-    pages.push({ name: `${stem(file.name)}-page-${String(page).padStart(2, "0")}.${to.ext}`, data });
+  try {
+    const count = pdf.numPages;
+    if (count > MAX_PDF_PAGES) throw new ConvertError(`That PDF has ${count} pages. I can turn up to ${MAX_PDF_PAGES} into pictures.`);
+    const sharp = await pictureTool();
+    const pages: FileData[] = [];
+    for (let page = 1; page <= count; page++) {
+      // Twice the page's own size, but never more than 2000 dots on a side.
+      const loaded = await pdf.getPage(page);
+      const { width, height } = loaded.getViewport({ scale: 1 });
+      const png = await renderPageAsImage(pdf, page, { canvasImport, scale: Math.min(2, 2000 / Math.max(width, height)) });
+      const image = sharp(Buffer.from(png)).flatten({ background: "#fff" });
+      const data = await (to.ext === "jpg" ? image.jpeg({ quality: 88 }) : image.png()).toBuffer();
+      pages.push({ name: `${stem(file.name)}-page-${String(page).padStart(2, "0")}.${to.ext}`, data });
+      // Let go of this page's decoded pictures before starting the next.
+      loaded.cleanup();
+      await pdf.cleanup();
+    }
+    if (pages.length === 1) return { name: `${stem(file.name)}.${to.ext}`, mime: to.mime, data: pages[0].data };
+    return await zipUp(pages, stem(file.name));
+  } finally {
+    await pdf.cleanup();
   }
-  if (pages.length === 1) return { name: `${stem(file.name)}.${to.ext}`, mime: to.mime, data: pages[0].data };
-  return zipUp(pages, stem(file.name));
 }
 
 export async function documentBlocks(file: FileData, from: string): Promise<Block[]> {
@@ -156,15 +177,23 @@ export async function documentBlocks(file: FileData, from: string): Promise<Bloc
   return blocksFromText(text);
 }
 
+// Each cell costs far more memory than the few letters in it.
+const MAX_CELLS = 150_000;
+function checkCells(sheets: Sheet[]): Sheet[] {
+  const cells = sheets.reduce((n, s) => n + s.rows.reduce((m, r) => m + r.length, 0), 0);
+  if (cells > MAX_CELLS) throw new ConvertError("That spreadsheet has too many cells to convert here (the limit is 150,000).");
+  return sheets;
+}
+
 export async function readSheets(file: FileData, from: string): Promise<Sheet[]> {
   const title = stem(file.name);
   if (from === "xlsx") {
-    await checkZip(file.data);
-    return sheetsFromXlsx(file.data);
+    await checkZip(file.data, MAX_UNZIPPED_SHEET_BYTES);
+    return checkCells(await sheetsFromXlsx(file.data));
   }
   const text = file.data.toString("utf8");
   const sheets = from === "json" ? sheetsFromJson(text, title) : [{ name: title, rows: parseDelimited(text, from === "tsv" ? "\t" : ",") }];
-  return sheets.map((s) => ({ ...s, rows: s.rows.slice(0, MAX_ROWS) }));
+  return checkCells(sheets.map((s) => ({ ...s, rows: s.rows.slice(0, MAX_ROWS) })));
 }
 
 async function convertSheets(file: FileData, from: Format, to: Format): Promise<Converted> {
@@ -201,6 +230,9 @@ export function convertFile(file: FileData, target: string): Promise<Converted> 
   if (!to || !from.to.includes(to.ext)) {
     const options = from.to.map((e) => formatFor(e)!.label).join(", ");
     return Promise.reject(new ConvertError(`A ${from.label} file can't become ${to?.label ?? target}. It can become: ${options}.`));
+  }
+  if (file.data.length > from.maxMb * 1024 * 1024) {
+    return Promise.reject(new ConvertError(`${from.label} files can be up to ${from.maxMb} MB.`));
   }
   return inTurn(async () => {
     const done = (data: Buffer): Converted => ({ name: `${stem(file.name)}.${to.ext}`, mime: to.mime, data });

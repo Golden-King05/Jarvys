@@ -7,7 +7,8 @@ import path from "node:path";
 
 const require = createRequire(import.meta.url);
 
-const MAX_OUTPUT_BYTES = 25 * 1024 * 1024;
+const MAX_OUTPUT_BYTES = 60 * 1024 * 1024;
+const TIMEOUT_MS = 8 * 60_000;
 
 // The input type is always stated, so ffmpeg never guesses: a disguised
 // playlist file could otherwise make it open other files on the server.
@@ -33,13 +34,13 @@ export async function convertMedia(data: Buffer, from: string, to: string): Prom
     const args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "file", "-f", DEMUXER[from], "-i", input];
     args.push(...OUTPUT[to], "-fs", String(MAX_OUTPUT_BYTES + 1), output);
     await new Promise<void>((resolve, reject) => {
-      execFile(ffmpeg, args, { timeout: 150_000, killSignal: "SIGKILL", maxBuffer: 1024 * 1024 }, (err, _out, errors) => {
+      execFile(ffmpeg, args, { timeout: TIMEOUT_MS, killSignal: "SIGKILL", maxBuffer: 1024 * 1024 }, (err, _out, errors) => {
         if (!err) return resolve();
         console.error("ffmpeg failed:", errors.slice(-600));
         reject(new Error(err.killed ? "That one took too long to convert. Try a shorter clip." : /does not contain any stream/.test(errors) ? "There's no sound in that video." : "That file couldn't be converted. It may be damaged."));
       });
     });
-    if ((await stat(output)).size > MAX_OUTPUT_BYTES) throw new Error("The result would be over 25 MB. Try a shorter clip.");
+    if ((await stat(output)).size > MAX_OUTPUT_BYTES) throw new Error("The result would be over 60 MB. Try a shorter clip.");
     return await readFile(output);
   } finally {
     await rm(dir, { recursive: true, force: true });

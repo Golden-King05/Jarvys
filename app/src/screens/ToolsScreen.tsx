@@ -7,7 +7,7 @@ import { api, type FileFormat } from "../api";
 import { useAuth } from "../AuthContext";
 import { Button, ui } from "../components/ui";
 import { fonts } from "../theme";
-import { pickFiles, saveToDevice, sizeLabel, type PickedFile, type SavableFile } from "../utils/files";
+import { pickRawFile, saveToDevice, sizeLabel, type RawFile, type SavableFile } from "../utils/files";
 
 const ALSO_KNOWN_AS: Record<string, string> = { jpeg: "jpg", heif: "heic", tif: "tiff", htm: "html", markdown: "md" };
 
@@ -21,7 +21,7 @@ export default function ToolsScreen() {
   const [formats, setFormats] = useState<FileFormat[] | null>(null);
   const [from, setFrom] = useState<string | null>(null);
   const [to, setTo] = useState<string | null>(null);
-  const [file, setFile] = useState<PickedFile | null>(null);
+  const [file, setFile] = useState<RawFile | null>(null);
   const [result, setResult] = useState<(SavableFile & { size: number }) | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -57,7 +57,7 @@ export default function ToolsScreen() {
   async function chooseFile() {
     changed();
     try {
-      const [picked] = await pickFiles();
+      const picked = await pickRawFile((name) => (formats?.find((f) => f.ext === extensionOf(name)) ?? source)?.maxMb ?? 10);
       if (!picked) return;
       setFile(picked);
       // If it isn't the type selected above, follow the file.
@@ -77,7 +77,7 @@ export default function ToolsScreen() {
     changed();
     setBusy(true);
     try {
-      setResult(await api.convertFile(baseUrl, token, file.name, file.base64, to));
+      setResult(await api.convertFile(baseUrl, token, file.name, file.body, to));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't convert that file");
     } finally {
@@ -103,7 +103,9 @@ export default function ToolsScreen() {
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
       <Text style={styles.title}>File converter</Text>
-      <Text style={ui.muted}>Files up to 10 MB. Nothing you convert here is kept. You can also attach a file in Chat and just ask.</Text>
+      <Text style={ui.muted}>
+        Nothing you convert here is kept or sent to any AI. You can also attach a file (up to 10 MB) in Chat and just ask.
+      </Text>
 
       {!formats ? (
         error ? (
@@ -141,6 +143,7 @@ export default function ToolsScreen() {
           {source && to ? (
             <>
               <Text style={styles.step}>3. Choose the file</Text>
+              <Text style={ui.muted}>Up to {source.maxMb} MB.</Text>
               <View style={styles.row}>
                 <Button label={file ? "Choose a different file" : "Choose file"} quiet onPress={chooseFile} disabled={busy} />
                 {file ? (
@@ -154,7 +157,12 @@ export default function ToolsScreen() {
           ) : null}
 
           {note ? <Text style={ui.muted}>{note}</Text> : null}
-          {busy ? <ActivityIndicator style={styles.gap} /> : null}
+          {busy ? (
+            <>
+              <ActivityIndicator style={styles.gap} />
+              <Text style={ui.muted}>Big files can take a few minutes. Keep this page open.</Text>
+            </>
+          ) : null}
           {error ? <Text style={ui.error}>{error}</Text> : null}
 
           {result ? (
