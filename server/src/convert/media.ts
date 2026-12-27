@@ -20,7 +20,8 @@ const OUTPUT: Record<string, string[]> = {
   m4a: ["-vn", "-c:a", "aac", "-b:a", "192k"],
   ogg: ["-vn", "-c:a", "libvorbis", "-q:a", "5"],
   flac: ["-vn", "-c:a", "flac"],
-  mp4: ["-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-vf", "scale='min(1280,iw)':-2", "-c:a", "aac", "-movflags", "+faststart", "-threads", "1"],
+  // Settings chosen to stay within a small server's memory.
+  mp4: ["-c:v", "libx264", "-preset", "superfast", "-x264-params", "rc-lookahead=10:ref=1:sync-lookahead=0", "-pix_fmt", "yuv420p", "-vf", "scale='min(1280,iw)':-2", "-c:a", "aac", "-movflags", "+faststart"],
   gif: ["-an", "-t", "20", "-vf", "fps=10,scale='min(480,iw)':-1:flags=lanczos"],
 };
 
@@ -31,8 +32,10 @@ export async function convertMedia(data: Buffer, from: string, to: string): Prom
     const input = path.join(dir, "input");
     const output = path.join(dir, `output.${to}`);
     await writeFile(input, data);
-    const args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "file", "-f", DEMUXER[from], "-i", input];
-    args.push(...OUTPUT[to], "-fs", String(MAX_OUTPUT_BYTES + 1), output);
+    const args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "file"];
+    // One thread for reading, filtering and writing: each extra one holds more video in memory.
+    args.push("-threads", "1", "-filter_threads", "1", "-f", DEMUXER[from], "-i", input);
+    args.push(...OUTPUT[to], "-threads", "1", "-fs", String(MAX_OUTPUT_BYTES + 1), output);
     await new Promise<void>((resolve, reject) => {
       execFile(ffmpeg, args, { timeout: TIMEOUT_MS, killSignal: "SIGKILL", maxBuffer: 1024 * 1024 }, (err, _out, errors) => {
         if (!err) return resolve();

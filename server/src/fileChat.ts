@@ -1,11 +1,14 @@
 // Files in the chat: letting the model read them, and converting them.
-import { convertFile, documentBlocks, formatOf, FORMATS, normalPicture, picturesAsOnePdf, readSheets, ConvertError, type Converted } from "./convert/index.js";
+import { documentBlocks, formatOf, FORMATS, normalPicture, readSheets, ConvertError, type Converted } from "./convert/index.js";
+import { convertApart as convertFile, picturesAsOnePdfApart as picturesAsOnePdf } from "./convert/isolate.js";
 import { formatFor } from "./convert/formats.js";
 import { writeDelimited } from "./convert/sheets.js";
 import { toText } from "./convert/writers.js";
 import { saveFile, type FileMeta, type StoredFile } from "./fileStore.js";
 
 const MAX_TEXT_CHARS = 60_000;
+// Bigger results than this don't go in the database.
+const MAX_KEPT_BYTES = 20 * 1024 * 1024;
 // Google takes about 20 MB in one request, counting the base64 overhead.
 const MAX_INLINE_BYTES = 13 * 1024 * 1024;
 
@@ -101,6 +104,7 @@ export const CONVERT_DECLARATION = {
 const isPicture = (f: StoredFile) => formatOf(f)?.category === "Pictures";
 
 async function keep(userId: string, out: Converted, outputs: FileMeta[]): Promise<string> {
+  if (out.data.length > MAX_KEPT_BYTES) throw new ConvertError(`${out.name} came out too big to keep in the chat. Convert it in ☰ → Tools instead.`);
   const meta = await saveFile(userId, out.name, out.mime, out.data);
   outputs.push(meta);
   return meta.name;

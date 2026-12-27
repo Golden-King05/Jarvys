@@ -1,6 +1,12 @@
-import express, { Router, type Response } from "express";
+import { createReadStream, createWriteStream } from "node:fs";
+import { rm } from "node:fs/promises";
+import path from "node:path";
+import { Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { Router, type Request, type Response } from "express";
 import { z } from "zod";
-import { ConvertError, convertFile, formatOf, FORMATS, MAX_FILE_BYTES } from "../convert/index.js";
+import { ConvertError, formatOf, FORMATS, MAX_FILE_BYTES } from "../convert/index.js";
+import { convertOnDisk, workFolder } from "../convert/isolate.js";
 import { cleanName, getFile, saveFile } from "../fileStore.js";
 import { asyncHandler } from "../middleware/asyncHandler.js";
 import { requireAuth, type AuthedRequest } from "../middleware/auth.js";
@@ -28,25 +34,46 @@ const header = (value: unknown) => {
   }
 };
 
+const MAX_TOOLS_BYTES = 50 * 1024 * 1024;
+
+// Writes the upload to disk as it arrives, so it never sits in memory.
+// Returns its size; anything past the limit is read and thrown away.
+async function receive(req: Request, file: string): Promise<number> {
+  let size = 0;
+  const limit = new Transform({
+    transform(chunk: Buffer, _encoding, done) {
+      size += chunk.length;
+      done(null, size > MAX_TOOLS_BYTES ? undefined : chunk);
+    },
+  });
+  await pipeline(req, limit, createWriteStream(file));
+  return size;
+}
+
 // Used by the Tools screen: converts and hands straight back. Nothing is kept.
 // The file travels as plain bytes, so large ones fit; the name and target go
 // in headers so file names don't end up in web addresses. (Signing in is
 // checked before any of the file is read.)
 filesRouter.post(
   "/convert",
-  express.raw({ type: "application/octet-stream", limit: "50mb" }),
   asyncHandler(async (req: AuthedRequest, res) => {
     const name = cleanName(header(req.headers["x-file-name"]) || "file");
     const to = header(req.headers["x-convert-to"]).slice(0, 12);
-    const data = req.body;
-    if (!Buffer.isBuffer(data) || !data.length || !to) return res.status(400).json({ error: "A file and a target type are needed. Try refreshing the app." });
+    if (!req.is("application/octet-stream") || !to) return res.status(400).json({ error: "A file and a target type are needed. Try refreshing the app." });
+    const folder = await workFolder();
     try {
-      const out = await convertFile({ name, data }, to);
+      const input = path.join(folder, "input");
+      const size = await receive(req, input);
+      if (!size) return res.status(400).json({ error: "That file is empty." });
+      if (size > MAX_TOOLS_BYTES) return res.status(413).json({ error: "That file is too big." });
+      const out = await convertOnDisk(folder, { name, path: input }, to);
       res.set({ "Content-Type": out.mime, "X-File-Name": encodeURIComponent(out.name), "Access-Control-Expose-Headers": "X-File-Name" });
-      res.send(out.data);
+      await pipeline(createReadStream(out.path), res);
     } catch (err) {
       if (err instanceof ConvertError) return res.status(400).json({ error: err.message });
       throw err;
+    } finally {
+      await rm(folder, { recursive: true, force: true });
     }
   })
 );

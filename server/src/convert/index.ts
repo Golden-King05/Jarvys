@@ -20,22 +20,13 @@ const MAX_UNZIPPED_SHEET_BYTES = 30 * 1024 * 1024;
 // Covers a full-size iPhone photo.
 const MAX_PIXELS = 26_000_000;
 const MAX_PDF_PAGES = 30;
+// Drawing pages takes far more memory than pulling the words out.
+const MAX_PDF_TO_PICTURE_MB = 25;
 
 // A message meant for the person, as opposed to a crash.
 export class ConvertError extends Error {}
 
 const stem = (name: string) => name.replace(/\.[a-z0-9]{1,8}$/i, "") || "file";
-
-// The server is small, so conversions take turns.
-let line: Promise<unknown> = Promise.resolve();
-let waiting = 0;
-export function inTurn<T>(job: () => Promise<T>): Promise<T> {
-  if (waiting >= 3) return Promise.reject(new ConvertError("The converter is busy. Try again in a moment."));
-  waiting++;
-  const result = line.then(job);
-  line = result.catch(() => {}).finally(() => waiting--);
-  return result;
-}
 
 // Word and Excel files are zips, and a tiny zip can unpack into gigabytes.
 async function checkZip(data: Buffer, limit = MAX_UNZIPPED_BYTES) {
@@ -128,6 +119,9 @@ export async function pdfPages(data: Buffer): Promise<string[]> {
 
 async function convertPdfToPictures(file: FileData, to: Format): Promise<Converted> {
   const { getDocumentProxy, renderPageAsImage } = await import("unpdf");
+  if (file.data.length > MAX_PDF_TO_PICTURE_MB * 1024 * 1024) {
+    throw new ConvertError(`To turn a PDF into pictures it needs to be under ${MAX_PDF_TO_PICTURE_MB} MB.`);
+  }
   const canvasImport = () => import("@napi-rs/canvas");
   const pdf = await getDocumentProxy(new Uint8Array(file.data)).catch(() => {
     throw new ConvertError("That PDF couldn't be opened. It may be damaged or password protected.");
@@ -234,7 +228,7 @@ export function convertFile(file: FileData, target: string): Promise<Converted> 
   if (file.data.length > from.maxMb * 1024 * 1024) {
     return Promise.reject(new ConvertError(`${from.label} files can be up to ${from.maxMb} MB.`));
   }
-  return inTurn(async () => {
+  const work = async () => {
     const done = (data: Buffer): Converted => ({ name: `${stem(file.name)}.${to.ext}`, mime: to.mime, data });
     try {
       if (from.category === "Pictures") return done(await convertPicture(file, from, to));
@@ -251,16 +245,15 @@ export function convertFile(file: FileData, target: string): Promise<Converted> 
       console.error(`Converting ${from.ext} to ${to.ext} failed:`, err);
       throw new ConvertError("That file couldn't be converted. It may be damaged.");
     }
-  });
+  };
+  return work();
 }
 
 // Several pictures (say, photos of each page of a letter) as one PDF.
-export function picturesAsOnePdf(files: FileData[]): Promise<Converted> {
-  return inTurn(async () => {
-    const pictures = [];
-    for (const f of files) pictures.push(await normalPicture(f.data, formatOf(f)!.ext, 2600));
-    return { name: `${stem(files[0].name)}.pdf`, mime: "application/pdf", data: await picturesToPdf(pictures) };
-  });
+export async function picturesAsOnePdf(files: FileData[]): Promise<Converted> {
+  const pictures = [];
+  for (const f of files) pictures.push(await normalPicture(f.data, formatOf(f)!.ext, 2600));
+  return { name: `${stem(files[0].name)}.pdf`, mime: "application/pdf", data: await picturesToPdf(pictures) };
 }
 
 export { FORMATS };
