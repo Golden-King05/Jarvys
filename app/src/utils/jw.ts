@@ -46,3 +46,14 @@ export function nextChapter(reading: Reading): { book: number; chapter: number }
   const order = [...all.slice(from), ...all.slice(0, from)];
   return order.find((c) => !reading.read[c.book]?.includes(c.chapter)) ?? null;
 }
+
+// A link straight to a saved scripture such as "John 3:16" or "1 Peter 5:6-7".
+export function referenceUrl(reference: string): string | null {
+  const found = /^(.*?)\s+(\d{1,3}):(\d{1,3})/.exec(reference);
+  if (!found) return null;
+  const name = found[1].toLowerCase();
+  const book = BOOKS.find((b) => b.name.toLowerCase() === name);
+  if (!book) return null;
+  const [, , chapter, verse] = found;
+  return `${chapterUrl(book.number, Number(chapter))}#study=discover&v=${book.number}:${Number(chapter)}:${Number(verse)}`;
+}

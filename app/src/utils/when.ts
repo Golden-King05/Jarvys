@@ -60,3 +60,15 @@ export function isoWeek(day: string): { year: number; week: number } {
   const week = 1 + Math.round(((d.getTime() - first.getTime()) / 86_400_000 - 3 + ((first.getDay() + 6) % 7)) / 7);
   return { year: d.getFullYear(), week };
 }
+
+// The next time a date comes round, today included (29 February becomes the
+// 28th in other years). One-off dates that have passed give null.
+export function nextOccurrence(day: string, yearly: boolean, now = today()): string | null {
+  if (!yearly) return day >= now ? day : null;
+  const [, month, wanted] = day.split("-").map(Number);
+  for (let year = Number(now.slice(0, 4)); ; year++) {
+    const last = new Date(year, month, 0).getDate();
+    const found = `${year}-${pad(month)}-${pad(Math.min(wanted, last))}`;
+    if (found >= now) return found;
+  }
+}

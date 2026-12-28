@@ -1,8 +1,9 @@
 // The chat's side of the everyday items: simple requests done on the spot
 // without any AI, a tool for the AI to use for the rest, and what the AI is
 // told about the user.
-import { addDays, readWhen, sayWhen } from "./dates.js";
-import { briefing, guessCategory, listName, money, quickTask, spending, toggleTask } from "./actions.js";
+import { addDays, nextOccurrence, readDate, readWhen, sayWhen } from "./dates.js";
+import { tidyReference, verseText } from "../romano/features.js";
+import { addDate, briefing, comingDates, guessCategory, listName, money, quickTask, spending, toggleTask } from "./actions.js";
 import { addItem, listItems, removeItem, updateItem, LifeError } from "./store.js";
 
 export interface LifeContext {
@@ -34,6 +35,16 @@ const WRITE_ON_LIST = command(
 const BRIEF = command(
   "(?:good morning|brief me|daily briefing|what(?:'s|’s| is) my day(?: look(?:ing)? like)?|what(?:'s|’s| is) (?:on )?(?:for )?(?:my plate )?today|what (?:do i (?:have|need to do)|am i doing) today|what(?:'s|’s| is) on my plate(?: today)?)[?.!]*$"
 );
+
+// "Mom's birthday is May 3" — and asking for it back.
+const DATE_IS = command("(?:(?:remember|save|add)(?: that)?\\s+)?((?:my\\s+)?[\\w .'’-]{1,40}?(?:birthday|anniversary|baptism))\\s+(?:is|was)\\s+(?:on\\s+)?([\\w ,/.-]{3,30}?)[.!]*$");
+const WHEN_IS = command("when(?:'s|’s| is| was)\\s+((?:my\\s+)?[\\w .'’-]{0,40}?(?:birthday|anniversary|baptism))\\s*[?.!]*$");
+const MEMORIZE = command("(?:(?:memorize|memorise)\\s+(.+?)|(?:add|save|put)\\s+(.+?)\\s+(?:to|in|on)\\s+(?:my\\s+)?memory (?:verses|scriptures|cards)(?: list)?)(?:\\s+please)?[.!]*$");
+
+const sameTitle = (a: string, b: string) => {
+  const plain = (s: string) => s.toLowerCase().replace(/^my\s+/, "").replace(/[’']s?\b/g, "").replace(/\s+/g, " ").trim();
+  return plain(a) === plain(b);
+};
 
 // "remind me what we said" is a question, not something to save.
 const NOT_A_REMINDER = /^(of|what|who|how|why|where|which|again)\b/i;
@@ -79,6 +90,27 @@ export async function plainCommand(context: LifeContext, message: string): Promi
       if (!open.length) return `Your ${list} list is empty.`;
       return `${list}:\n${open.map((t) => `• ${t.title}${t.due ? ` (${sayWhen(t.due, today)})` : ""}`).join("\n")}`;
     }
+    if ((m = DATE_IS.exec(text)) && !text.endsWith("?") && readDate(m[2], now)) {
+      const item = await addDate(userId, m[1], m[2], now, true);
+      const next = nextOccurrence(item.day, true, today)!;
+      return `Saved: ${item.title}. Next one is ${sayWhen(next, today)}. It's in ☰ → Planner → Dates.`;
+    }
+    if ((m = WHEN_IS.exec(text))) {
+      const found = (await listItems(userId, "date")).find((d) => sameTitle(d.title, m![1]));
+      // Not one of theirs: a question for the AI.
+      if (!found) return null;
+      const next = nextOccurrence(found.day, found.yearly, today) ?? found.day;
+      return `${found.title}: ${sayWhen(next, today)}${found.day.startsWith("0000") ? "" : ` (from ${found.day.slice(0, 4)})`}.`;
+    }
+    if ((m = MEMORIZE.exec(text))) {
+      const reference = tidyReference(m[1] ?? m[2]);
+      // "memorize this list" isn't a scripture.
+      if (!reference) return null;
+      if ((await listItems(userId, "verse")).some((v) => v.reference === reference)) return `${reference} is already in your memory verses.`;
+      const words = await verseText(userId, reference);
+      await addItem(userId, "verse", { reference, text: words });
+      return `Added ${reference} to your memory verses. Practice them in ☰ → Bible reading → Memory verses.`;
+    }
     if ((m = NOTE.exec(text))) {
       await addItem(userId, "note", { body: m[1].trim() });
       return "Noted. It's in ☰ → Notes.";
@@ -108,6 +140,7 @@ export async function plainCommand(context: LifeContext, message: string): Promi
 export const isAboutLife = (message: string) =>
   /\b(my|i)\b[^.?!]{0,60}\b(reminders?|to[- ]?dos?|tasks?|list|notes?|spending|spent|paid|expenses?|budget|habits?|schedule|appointments?)\b/i.test(message) ||
   /\b(reminders?|to[- ]?dos?|tasks?|list|notes?|spending|expenses?|budget|habits?|appointments?)\b[^.?!]{0,60}\b(i|my|me)\b/i.test(message) ||
+  /\b(my|our)\b[^.?!]{0,60}\b(birthday|anniversary|memory verses?)\b/i.test(message) ||
   asksToSave(message);
 
 // An instruction to save, change or remove something.
@@ -115,20 +148,20 @@ export const asksToSave = (message: string) =>
   /^\s*(?:(?:hey|ok|okay|jarvys|also|and)[,!]?\s+)*(?:please\s+|can you\s+|could you\s+|would you\s+)*(remind me\b|jot\b|write (?:this |that )?down|note (?:down|that)\b|take a note|make a note|remember (?:that|my|i)\b|(?:add|put)\b.{0,80}\blist\b|log\b.{0,60}(?:\$|\bdollars\b|expense|habit)|(?:cross|check|tick) off\b|mark\b.{0,60}\b(?:done|complete|read)|(?:delete|remove|cancel|finish|complete)\b.{0,60}\b(?:reminder|task|to[- ]?do|note|list|expense|habit))/i.test(message);
 
 export const LIFE_PROMPT =
-  "You can manage the user's reminders, lists, notes, memories, spending and habits with the my_stuff tool. You know nothing about what they have saved until you look it up with the tool, and nothing is saved, changed or removed unless you call it and it says so. Never claim otherwise. To finish or remove something, list first to get its id. Don't work out dates yourself: pass the words, such as 'Saturday', in 'when'.";
+  "You can manage the user's reminders, lists, notes, memories, spending, habits, important dates and memory verses with the my_stuff tool. You know nothing about what they have saved until you look it up with the tool, and nothing is saved, changed or removed unless you call it and it says so. Never claim otherwise. To finish or remove something, list first to get its id. Don't work out dates yourself: pass the words, such as 'Saturday', in 'when'.";
 
 export const LIFE_DECLARATION = {
   name: "my_stuff",
-  description: "Read or change the user's reminders, lists, notes, memories, spending and habits.",
+  description: "Read or change the user's reminders, lists, notes, memories, spending, habits, birthdays and other dates, and memory verses.",
   parameters: {
     type: "object",
     properties: {
       action: {
         type: "string",
-        enum: ["list_tasks", "add_task", "finish_task", "delete", "add_note", "list_notes", "remember", "add_expense", "spending", "list_habits", "mark_habit", "today"],
+        enum: ["list_tasks", "add_task", "finish_task", "delete", "add_note", "list_notes", "remember", "add_expense", "spending", "list_habits", "mark_habit", "today", "add_date", "list_dates", "add_verse"],
       },
-      text: { type: "string", description: "Task title, note, memory, expense description or habit name." },
-      when: { type: "string", description: "When it is due, in plain words, such as 'tomorrow 3pm' or 'every Friday'." },
+      text: { type: "string", description: "Task title, note, memory, expense description, habit name, name of a date, or scripture reference." },
+      when: { type: "string", description: "When it is due, in plain words, such as 'tomorrow 3pm' or 'every Friday'; for add_date, the date, such as 'May 3, 1998'." },
       list: { type: "string", description: "List name, such as Shopping." },
       amount: { type: "number" },
       id: { type: "string" },
@@ -200,6 +233,20 @@ export function lifeTool(context: LifeContext) {
           if (!habit) return { error: "No habit like that. Use list_habits." };
           if (!habit.days.includes(today)) await updateItem(userId, habit.id, { days: [...habit.days, today] });
           return wrote({ marked: habit.name });
+        }
+        case "add_date": {
+          if (!text || typeof args.when !== "string") return { error: "text and when are needed" };
+          const yearly = /birthday|anniversary|baptism/i.test(text);
+          const item = await addDate(userId, text, args.when, now, yearly);
+          return wrote({ saved: { title: item.title, day: item.day } });
+        }
+        case "list_dates":
+          return { coming_up: (await comingDates(userId, today, 366)).slice(0, 30).map((d) => ({ id: d.id, title: d.title, next: d.next, started: d.day.startsWith("0000") ? undefined : d.day })) };
+        case "add_verse": {
+          const reference = tidyReference(text);
+          if (!reference) return { error: "text must be a scripture reference like John 3:16" };
+          await addItem(userId, "verse", { reference, text: await verseText(userId, reference) });
+          return wrote({ saved: reference });
         }
         case "today":
           return { summary: await briefing(userId, now, city) };

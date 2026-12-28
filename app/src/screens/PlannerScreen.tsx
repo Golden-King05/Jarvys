@@ -2,7 +2,8 @@
 import React, { useState } from "react";
 import { Text, TouchableOpacity, View } from "react-native";
 import ConfirmAction from "../components/ConfirmAction";
-import { Card, Chip, Empty, kit, Loading, Problem, Screen } from "../components/kit";
+import DatesSection from "../components/DatesSection";
+import { Card, Chip, Chips, Empty, kit, Loading, Problem, Screen } from "../components/kit";
 import TaskRow from "../components/TaskRow";
 import { Button, Field, ui } from "../components/ui";
 import { useItems, type Task } from "../utils/useLife";
@@ -13,7 +14,25 @@ const STANDARD = ["To-do", "Shopping"];
 
 const byDue = (a: Task, b: Task) => (a.due ?? "9999").localeCompare(b.due ?? "9999") || a.createdAt.localeCompare(b.createdAt);
 
+// Set by a link elsewhere that wants a particular part of this screen.
+let openOn: "todos" | "dates" = "todos";
+export const openDates = () => void (openOn = "dates");
+
 export default function PlannerScreen() {
+  const [view, setView] = useState<"todos" | "dates">(() => {
+    const first = openOn;
+    openOn = "todos";
+    return first;
+  });
+  return (
+    <Screen title="Planner">
+      <Chips options={["todos", "dates"] as const} value={view} labels={{ todos: "To-dos", dates: "Dates" }} onPick={setView} />
+      {view === "todos" ? <Todos /> : <DatesSection />}
+    </Screen>
+  );
+}
+
+function Todos() {
   const tasks = useItems<Task>("task");
   const [list, setList] = useState(ALL);
   const [text, setText] = useState("");
@@ -48,7 +67,7 @@ export default function PlannerScreen() {
   }
 
   return (
-    <Screen title="Planner">
+    <>
       <View style={kit.chips}>
         {[ALL, ...lists].map((name) => (
           <Chip key={name} label={name} on={name === list} onPress={() => setList(name)} />
@@ -122,6 +141,6 @@ export default function PlannerScreen() {
           ) : null}
         </>
       ) : null}
-    </Screen>
+    </>
   );
 }

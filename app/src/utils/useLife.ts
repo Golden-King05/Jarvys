@@ -41,6 +41,39 @@ export interface Expense {
   day: string;
 }
 
+export interface DateItem {
+  id: string;
+  createdAt: string;
+  title: string;
+  // Year 0000 means not known.
+  day: string;
+  yearly: boolean;
+}
+export interface Verse {
+  id: string;
+  createdAt: string;
+  reference: string;
+  text: string;
+  step: number;
+  due: string | null;
+}
+export interface MinistryMonth {
+  id: string;
+  createdAt: string;
+  month: string;
+  shared: boolean;
+  studies: number;
+  log: { day: string; minutes: number }[];
+}
+export interface Visit {
+  id: string;
+  createdAt: string;
+  name: string;
+  note: string;
+  next: string | null;
+  study: boolean;
+}
+
 // Shown at once while the fresh copy loads. Cleared when the account changes.
 const cache = new Map<string, unknown[]>();
 let cacheOwner = "";

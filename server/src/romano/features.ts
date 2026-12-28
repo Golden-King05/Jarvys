@@ -30,6 +30,29 @@ export const isAboutRomano = (message: string) =>
   hasReference(message) ||
   /\b(bible|scriptures?|verses?|public talk|talk outlines?|outlines? (?:i|number)|speakers?|assignments?|my parts?|meetings?|my notes?|highlight(?:s|ed)?|watchtower|congregation|index romano|greek|hebrew|strong'?s)\b/i.test(message);
 
+const titled = (name: string) => name.replace(/\b[a-z]/g, (c) => c.toUpperCase()).replace(" Of ", " of ");
+
+// "jn 3:16" → "John 3:16", or null if it isn't a reference.
+export function tidyReference(text: string): string | null {
+  const found = REFERENCE.exec(text);
+  if (!found || !isBook(found[1])) return null;
+  const typed = found[1].toLowerCase().replace(/\./g, "").replace(/^([1-3])\s*/, "$1 ").trim();
+  const book = SHORT[typed] ?? SHORT[typed.replace(" ", "")] ?? BOOKS.find((b) => b === typed) ?? BOOKS.find((b) => b.startsWith(typed))!;
+  return `${titled(book)} ${found[2]}:${found[3].replace(/\s+/g, "")}`;
+}
+
+// The verse's words from Index Romano, or "" if it isn't connected or can't say.
+export async function verseText(userId: string, reference: string): Promise<string> {
+  if (!(await permissions(userId))) return "";
+  try {
+    const data = (await romano(userId, "get_verses", { reference })) as { verses?: { text: string }[] };
+    return (data.verses ?? []).map((v) => v.text).join(" ").slice(0, 2000);
+  } catch (err) {
+    if (err instanceof RomanoError) return "";
+    throw err;
+  }
+}
+
 // ---- the congregation summary -------------------------------------------------
 
 interface Talk {

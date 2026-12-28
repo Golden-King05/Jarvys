@@ -125,3 +125,24 @@ export function sayWhen(due: string, today: string): string {
   const [h, m] = due.slice(11).split(":").map(Number);
   return `${name} at ${h % 12 || 12}${m ? `:${pad(m)}` : ""} ${h < 12 ? "AM" : "PM"}`;
 }
+
+// "May 3, 1998" or "3 June" as a calendar day; year 0000 if none was said.
+export function readDate(text: string, now: string): string | null {
+  const found = chrono.parse(text, { instant: asUtc(now), timezone: 0 }, { forwardDate: false })[0];
+  const s = found?.start;
+  if (!s || !s.isCertain("day") || !s.isCertain("month")) return null;
+  const year = s.isCertain("year") ? String(s.get("year")).padStart(4, "0") : "0000";
+  return `${year}-${pad(s.get("month")!)}-${pad(s.get("day")!)}`;
+}
+
+// The next time a date comes round, today included. 29 February is kept on the
+// 28th in other years.
+export function nextOccurrence(day: string, yearly: boolean, today: string): string | null {
+  if (!yearly) return day >= today ? day : null;
+  const [, month, wanted] = day.split("-").map(Number);
+  for (let year = Number(today.slice(0, 4)); ; year++) {
+    const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const found = `${year}-${pad(month)}-${pad(Math.min(wanted, last))}`;
+    if (found >= today) return found;
+  }
+}

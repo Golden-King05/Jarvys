@@ -616,6 +616,12 @@ export const api = {
   romanoRemove: (baseUrl: string, token: string) => request<void>(baseUrl, "/romano", { method: "DELETE", token }),
   romanoSummary: (baseUrl: string, token: string) => request<CongregationSummary>(baseUrl, `/romano/summary?now=${localNow()}`, { token, timeoutMs: 90000 }),
 
+  addDate: <T>(baseUrl: string, token: string, title: string, when: string, yearly: boolean) =>
+    request<T>(baseUrl, "/life/dates", { method: "POST", token, body: { title, when, yearly, now: localNow() } }),
+  addVerse: <T>(baseUrl: string, token: string, reference: string, text: string) => request<T>(baseUrl, "/life/verses", { method: "POST", token, body: { reference, text } }),
+  ministry: <T>(baseUrl: string, token: string, change: { month: string; shared?: boolean; studies?: number; add?: { day: string; minutes: number }; undo?: boolean }) =>
+    request<T>(baseUrl, "/life/ministry", { method: "POST", token, body: change }),
+
   // The user's own AI (server: routes/bridge.ts).
   homeStatus: (baseUrl: string, token: string) => request<HomeStatus>(baseUrl, "/bridge/status", { token }),
   homeCode: (baseUrl: string, token: string) => request<{ code: string }>(baseUrl, "/bridge/code", { method: "POST", token }),

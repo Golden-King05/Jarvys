@@ -7,14 +7,19 @@ import { useAuth } from "../AuthContext";
 import { Card, Empty, kit, Loading, Problem, Screen, Tick, Bar } from "../components/kit";
 import TaskRow from "../components/TaskRow";
 import CongregationCard from "../components/CongregationCard";
+import { openDates } from "./PlannerScreen";
+import { openVerses } from "./ReadingScreen";
+import DateRow from "../components/DateRow";
+import { byNext } from "../components/DatesSection";
+import { isDue } from "../components/MemoryVerses";
 import { Button, Field, ui } from "../components/ui";
 import { BOOKS, chapterUrl, dailyTextUrl, meetingsUrl, nextChapter } from "../utils/jw";
-import { useItems, type Expense, type Habit, type Task } from "../utils/useLife";
+import { useItems, type DateItem, type Expense, type Habit, type Task, type Verse, type Visit } from "../utils/useLife";
 import { useReading } from "../utils/useReading";
 import { useCity } from "../utils/useCity";
-import { addDays, fromDay, greeting, today, whenLabel } from "../utils/when";
+import { addDays, fromDay, greeting, nextOccurrence, today, whenLabel } from "../utils/when";
 
-export type Jump = "planner" | "reading" | "trackers";
+export type Jump = "planner" | "reading" | "ministry" | "trackers";
 
 function Weather({ city, onSetCity }: { city: string; onSetCity: (city: string) => Promise<void> }) {
   const { baseUrl, token } = useAuth();
@@ -107,6 +112,12 @@ export default function TodayScreen({ onOpen }: { onOpen: (screen: Jump) => void
   const expenses = useItems<Expense>("expense");
   const budget = useItems<{ id: string; monthly: number }>("budget");
   const { reading, mark } = useReading();
+  const dates = useItems<DateItem>("date");
+  const verses = useItems<Verse>("verse");
+  const visits = useItems<Visit>("visit");
+  const callOn = visits.items.filter((v) => v.next && v.next <= day);
+  const comingDates = dates.items.filter((d) => (nextOccurrence(d.day, d.yearly) ?? "9999") <= addDays(day, 30)).sort(byNext);
+  const toReview = verses.items.filter((v) => isDue(v)).length;
   const { city, setCity } = useCity();
 
   const open = tasks.items.filter((t) => !t.done);
@@ -154,9 +165,47 @@ export default function TodayScreen({ onOpen }: { onOpen: (screen: Jump) => void
         ) : null}
       </Card>
 
+      {comingDates.length ? (
+        <Card
+          title="Coming up"
+          action="Dates"
+          onAction={() => {
+            openDates();
+            onOpen("planner");
+          }}
+        >
+          {comingDates.map((d) => (
+            <DateRow key={d.id} item={d} />
+          ))}
+        </Card>
+      ) : null}
+
       <Card title="Spiritual" action="Bible reading" onAction={() => onOpen("reading")}>
         <LinkRow icon="sunny-outline" label="Today's text" url={dailyTextUrl(day)} />
         <LinkRow icon="people-outline" label="This week's meetings" url={meetingsUrl(day)} />
+        {toReview ? (
+          <TouchableOpacity
+            style={[kit.row, kit.line]}
+            onPress={() => {
+              openVerses();
+              onOpen("reading");
+            }}
+            accessibilityRole="button"
+          >
+            <Ionicons name="school-outline" size={20} color="#2471a3" />
+            <Text style={[kit.text, kit.grow]}>
+              {toReview} memory verse{toReview === 1 ? "" : "s"} to review
+            </Text>
+            <Ionicons name="chevron-forward" size={16} color="#999" />
+          </TouchableOpacity>
+        ) : null}
+        {callOn.length ? (
+          <TouchableOpacity style={[kit.row, kit.line]} onPress={() => onOpen("ministry")} accessibilityRole="button">
+            <Ionicons name="walk-outline" size={20} color="#2471a3" />
+            <Text style={[kit.text, kit.grow]}>Call again on {callOn.map((v) => v.name).join(", ")}</Text>
+            <Ionicons name="chevron-forward" size={16} color="#999" />
+          </TouchableOpacity>
+        ) : null}
         {next ? (
           <>
             <LinkRow icon="book-outline" label={`Read ${nextName}`} url={chapterUrl(next.book, next.chapter)} />

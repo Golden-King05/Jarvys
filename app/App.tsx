@@ -28,8 +28,9 @@ import PlannerScreen from "./src/screens/PlannerScreen";
 import NotesScreen from "./src/screens/NotesScreen";
 import ReadingScreen from "./src/screens/ReadingScreen";
 import TrackersScreen from "./src/screens/TrackersScreen";
+import MinistryScreen from "./src/screens/MinistryScreen";
 
-type Tab = "chat" | "map" | "editor" | "genealogy" | "today" | "planner" | "notes" | "reading" | "trackers" | "inventory" | "tools" | "settings";
+type Tab = "chat" | "map" | "editor" | "genealogy" | "today" | "planner" | "notes" | "reading" | "ministry" | "trackers" | "inventory" | "tools" | "settings";
 
 function AuthedApp() {
   // Coming back from Index Romano's sign-in goes straight to Settings.
@@ -154,6 +155,7 @@ function AuthedApp() {
         {tab === "planner" ? <PlannerScreen /> : null}
         {tab === "notes" ? <NotesScreen /> : null}
         {tab === "reading" ? <ReadingScreen /> : null}
+        {tab === "ministry" ? <MinistryScreen /> : null}
         {tab === "trackers" ? <TrackersScreen /> : null}
       </View>
     </View>

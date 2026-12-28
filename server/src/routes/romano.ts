@@ -5,7 +5,7 @@ import { z } from "zod";
 import { localNow } from "../life/dates.js";
 import { asyncHandler } from "../middleware/asyncHandler.js";
 import { requireAuth, type AuthedRequest } from "../middleware/auth.js";
-import { forgetSummary, summary } from "../romano/features.js";
+import { forgetSummary, summary, verseText } from "../romano/features.js";
 import { APP_URL, disconnect, finishSignIn, permissions, returned, RomanoError, setPermissions, startSignIn } from "../romano/link.js";
 
 export const romanoRouter = Router();
@@ -85,4 +85,10 @@ romanoRouter.delete(
 romanoRouter.get(
   "/summary",
   guarded((req) => summary(req.userId!, localNow(typeof req.query.now === "string" ? req.query.now : undefined).slice(0, 10)))
+);
+
+// The words of a verse, for the memory cards. No AI is involved.
+romanoRouter.get(
+  "/verse",
+  guarded(async (req) => ({ text: await verseText(req.userId!, String(req.query.ref ?? "").slice(0, 60)) }))
 );

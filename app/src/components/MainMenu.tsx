@@ -9,6 +9,7 @@ const ITEMS = [
   { key: "planner", label: "Planner", icon: "checkbox-outline" },
   { key: "notes", label: "Notes", icon: "document-text-outline" },
   { key: "reading", label: "Bible reading", icon: "book-outline" },
+  { key: "ministry", label: "Ministry", icon: "people-outline" },
   { key: "trackers", label: "Trackers", icon: "stats-chart-outline" },
   { key: "tools", label: "Tools", icon: "construct-outline", gap: true },
   { key: "inventory", label: "Scanner", icon: "barcode-outline" },

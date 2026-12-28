@@ -37,6 +37,31 @@ export const SCHEMAS = {
   }),
   // One per account.
   budget: z.object({ monthly: z.number().min(0).max(10_000_000) }),
+  // Birthdays and other days to look forward to. Year 0000 means not known.
+  date: z.object({ title: z.string().trim().min(1).max(100), day, yearly: z.boolean().default(true) }),
+  // A memory verse; `step` is how far apart its reviews have grown.
+  verse: z.object({
+    reference: z.string().trim().min(3).max(60),
+    text: z.string().max(2000).default(""),
+    step: z.number().int().min(0).max(6).default(0),
+    due: day.nullable().default(null),
+  }),
+  // The next four are the ministry record. It is never given to the AI.
+  // One per month.
+  ministry: z.object({
+    month: z.string().regex(/^\d{4}-\d{2}$/),
+    shared: z.boolean().default(false),
+    studies: z.number().int().min(0).max(100).default(0),
+    log: z.array(z.object({ day, minutes: z.number().int().min(1).max(1440) })).max(400).default([]),
+  }),
+  visit: z.object({
+    name: z.string().trim().min(1).max(60),
+    note: z.string().max(1000).default(""),
+    next: day.nullable().default(null),
+    study: z.boolean().default(false),
+  }),
+  // One per account: the monthly hours a pioneer is aiming for, or 0.
+  ministryGoal: z.object({ hours: z.number().int().min(0).max(200) }),
 };
 
 export type Kind = keyof typeof SCHEMAS;

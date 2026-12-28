@@ -2,7 +2,8 @@ import { Router, type Response } from "express";
 import { z } from "zod";
 import { convertCurrency } from "../currency.js";
 import { db } from "../db.js";
-import { guessCategory, quickTask, listName, toggleTask } from "../life/actions.js";
+import { addDate, guessCategory, quickTask, listName, toggleTask } from "../life/actions.js";
+import { tidyReference, verseText } from "../romano/features.js";
 import { localNow } from "../life/dates.js";
 import { addItem, allItems, isKind, listItems, oneItem, removeItem, setOne, updateItem, LifeError } from "../life/store.js";
 import { asyncHandler } from "../middleware/asyncHandler.js";
@@ -36,7 +37,7 @@ lifeRouter.post(
   "/items/:kind",
   route(async (req, res) => {
     const data = object.safeParse(req.body);
-    if (!isKind(req.params.kind) || req.params.kind === "reading" || req.params.kind === "budget" || !data.success) return res.status(400).json({ error: "Invalid input" });
+    if (!isKind(req.params.kind) || req.params.kind === "reading" || req.params.kind === "budget" || req.params.kind === "ministry" || !data.success) return res.status(400).json({ error: "Invalid input" });
     const item = req.params.kind === "expense" && !data.data.category ? { ...data.data, category: guessCategory(String(data.data.note ?? "")) } : data.data;
     res.status(201).json(await addItem(req.userId!, req.params.kind, item));
   })
@@ -69,6 +70,70 @@ lifeRouter.post(
     if (!body.success) return res.status(400).json({ error: "Type what it is first." });
     const list = await listName(req.userId!, body.data.list ?? "");
     res.status(201).json(await quickTask(req.userId!, body.data.text, localNow(body.data.now), list));
+  })
+);
+
+lifeRouter.post(
+  "/dates",
+  route(async (req, res) => {
+    const body = z.object({ title: z.string().trim().min(1).max(100), when: z.string().trim().min(1).max(60), yearly: z.boolean(), now: z.string().optional() }).safeParse(req.body);
+    if (!body.success) return res.status(400).json({ error: "Give it a name and a date." });
+    res.status(201).json(await addDate(req.userId!, body.data.title, body.data.when, localNow(body.data.now), body.data.yearly));
+  })
+);
+
+// A memory verse from a reference; the words are filled in from Index Romano
+// when it's connected and none were typed.
+lifeRouter.post(
+  "/verses",
+  route(async (req, res) => {
+    const body = z.object({ reference: z.string().trim().min(3).max(60), text: z.string().max(2000).default("") }).safeParse(req.body);
+    const reference = body.success ? tidyReference(body.data.reference) : null;
+    if (!body.success || !reference) return res.status(400).json({ error: "Type a scripture like John 3:16." });
+    const text = body.data.text.trim() || (await verseText(req.userId!, reference));
+    res.status(201).json(await addItem(req.userId!, "verse", { reference, text }));
+  })
+);
+
+// Changes to one month of the ministry record. One at a time per account, so
+// two quick taps can't make two records for a month.
+const writing = new Map<string, Promise<unknown>>();
+function inTurn<T>(userId: string, work: () => Promise<T>): Promise<T> {
+  const next = (writing.get(userId) ?? Promise.resolve()).then(work, work);
+  writing.set(userId, next);
+  void next.finally(() => writing.get(userId) === next && writing.delete(userId)).catch(() => {});
+  return next;
+}
+
+lifeRouter.post(
+  "/ministry",
+  route(async (req, res) => {
+    const body = z
+      .object({
+        month: z.string().regex(/^\d{4}-\d{2}$/),
+        shared: z.boolean().optional(),
+        studies: z.number().int().min(0).max(100).optional(),
+        add: z.object({ day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), minutes: z.number().int().min(1).max(1440) }).optional(),
+        undo: z.boolean().optional(),
+      })
+      .safeParse(req.body);
+    if (!body.success) return res.status(400).json({ error: "Invalid input" });
+    const { month, shared, studies, add, undo } = body.data;
+    const saved = await inTurn(req.userId!, async () => {
+      const current = (await listItems(req.userId!, "ministry")).find((m) => m.month === month);
+      let log = current?.log ?? [];
+      if (add) log = [...log, add];
+      if (undo) log = log.slice(0, -1);
+      const next = {
+        month,
+        // Time in the ministry means they shared in it.
+        shared: shared ?? (add ? true : (current?.shared ?? false)),
+        studies: studies ?? current?.studies ?? 0,
+        log,
+      };
+      return current ? updateItem(req.userId!, current.id, next) : addItem(req.userId!, "ministry", next);
+    });
+    res.json(saved);
   })
 );
 

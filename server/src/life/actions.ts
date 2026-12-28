@@ -1,8 +1,8 @@
 // The things that can be done to the everyday items, shared by the screens,
 // the plain chat commands and the AI tool.
 import { getForecast } from "../weather.js";
-import { addDays, nextDue, readWhen, sayWhen } from "./dates.js";
-import { addItem, listItems, updateItem, type Item } from "./store.js";
+import { addDays, nextDue, nextOccurrence, readDate, readWhen, sayWhen } from "./dates.js";
+import { addItem, listItems, updateItem, LifeError, type Item } from "./store.js";
 
 export const money = (n: number) => `$${n.toFixed(2)}`;
 
@@ -53,6 +53,24 @@ export async function spending(userId: string, month: string) {
   return { total: rows.reduce((n, e) => n + e.amount, 0), byCategory };
 }
 
+// Dates saved by the user that come round within `days`, soonest first.
+export async function comingDates(userId: string, today: string, days: number) {
+  const until = addDays(today, days);
+  return (await listItems(userId, "date"))
+    .map((d) => ({ ...d, next: nextOccurrence(d.day, d.yearly, today) }))
+    .filter((d): d is typeof d & { next: string } => !!d.next && d.next <= until)
+    .sort((a, b) => a.next.localeCompare(b.next));
+}
+
+export async function addDate(userId: string, title: string, when: string, now: string, yearly: boolean) {
+  let day = readDate(when, now);
+  if (!day) throw new LifeError("I couldn't read that date. Try something like May 3, 1998.");
+  // A one-off with no year means the next one there is.
+  if (!yearly && day.startsWith("0000")) day = nextOccurrence(day, true, now.slice(0, 10))!;
+  const name = title.trim().slice(0, 100);
+  return addItem(userId, "date", { title: name.charAt(0).toUpperCase() + name.slice(1), day, yearly });
+}
+
 // "What's my day look like?"
 export async function briefing(userId: string, now: string, city: string): Promise<string> {
   const today = now.slice(0, 10);
@@ -75,6 +93,10 @@ export async function briefing(userId: string, now: string, city: string): Promi
     .sort((a, b) => a.due!.localeCompare(b.due!))
     .slice(0, 5);
   if (coming.length) lines.push(`Coming up: ${coming.map((t) => `${t.title} (${sayWhen(t.due!, today)})`).join("; ")}.`);
+  const dates = await comingDates(userId, today, 7);
+  if (dates.length) lines.push(`Dates: ${dates.map((d) => `${d.title} (${sayWhen(d.next, today)})`).join("; ")}.`);
+  const verses = (await listItems(userId, "verse")).filter((v) => !v.due || v.due <= today).length;
+  if (verses) lines.push(`${verses} memory verse${verses === 1 ? "" : "s"} to review.`);
   const habits = (await listItems(userId, "habit")).filter((h) => !h.days.includes(today));
   if (habits.length) lines.push(`Habits left: ${habits.map((h) => h.name).join(", ")}.`);
   return lines.join("\n");

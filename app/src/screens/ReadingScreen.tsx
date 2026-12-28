@@ -2,7 +2,8 @@
 import React, { useState } from "react";
 import { Linking, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import ConfirmAction from "../components/ConfirmAction";
-import { Bar, Card, kit, Loading, Problem, Screen } from "../components/kit";
+import MemoryVerses from "../components/MemoryVerses";
+import { Bar, Card, Chips, kit, Loading, Problem, Screen } from "../components/kit";
 import { Button, ui } from "../components/ui";
 import { fonts } from "../theme";
 import { BOOKS, chaptersRead, chapterUrl, nextChapter, TOTAL_CHAPTERS } from "../utils/jw";
@@ -13,17 +14,35 @@ const SECTIONS = [
   { title: "Christian Greek Scriptures", books: BOOKS.slice(39) },
 ];
 
+// Set by a link elsewhere that wants a particular part of this screen.
+let openOn: "reading" | "verses" = "reading";
+export const openVerses = () => void (openOn = "verses");
+
 export default function ReadingScreen() {
+  const [view, setView] = useState<"reading" | "verses">(() => {
+    const first = openOn;
+    openOn = "reading";
+    return first;
+  });
+  return (
+    <Screen title="Bible reading">
+      <Chips options={["reading", "verses"] as const} value={view} labels={{ reading: "Reading", verses: "Memory verses" }} onPick={setView} />
+      {view === "reading" ? <Chapters /> : <MemoryVerses />}
+    </Screen>
+  );
+}
+
+function Chapters() {
   const { reading, mark, error } = useReading();
   const [openBook, setOpenBook] = useState<number | null>(null);
   const [picked, setPicked] = useState<number | null>(null);
 
   if (!reading) {
     return (
-      <Screen title="Bible reading">
+      <>
         <Problem text={error} />
         <Loading />
-      </Screen>
+      </>
     );
   }
 
@@ -33,7 +52,7 @@ export default function ReadingScreen() {
   const percent = done && left ? Math.max(1, Math.min(99, Math.round((done / TOTAL_CHAPTERS) * 100))) : left ? 0 : 100;
 
   return (
-    <Screen title="Bible reading">
+    <>
       <Problem text={error} />
       <Card>
         <Text style={kit.strong}>
@@ -130,7 +149,7 @@ export default function ReadingScreen() {
           })}
         </Card>
       ))}
-    </Screen>
+    </>
   );
 }
 

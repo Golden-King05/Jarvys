@@ -211,6 +211,15 @@ Your own AI** and follow the steps: a small script
 back your AI's answers. It only makes outgoing connections, so nothing at home
 is opened to the internet.
 
+## Dates, memory verses and ministry
+
+- **Planner → Dates** keeps birthdays and other days; Today shows the next month.
+- **Bible reading → Memory verses** brings each scripture back after a longer gap
+  every time you remember it.
+- **Ministry** records whether you shared, Bible studies, pioneer hours and
+  return visits, and writes the monthly report. None of it is given to the AI.
+- Chat understands “Mom’s birthday is May 3” and “memorize John 3:16”.
+
 ## Index Romano
 
 **Settings → Index Romano** signs in to the Index Romano app (MCP over HTTP with
