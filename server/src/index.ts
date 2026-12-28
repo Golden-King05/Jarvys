@@ -3,6 +3,7 @@ import cors from "cors";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { authRouter } from "./routes/auth.js";
 import { assistantRouter } from "./routes/assistant.js";
+import { bridgeRouter } from "./routes/bridge.js";
 import { filesRouter } from "./routes/files.js";
 import { flightsRouter } from "./routes/flights.js";
 import { genealogyRouter } from "./routes/genealogy.js";
@@ -25,6 +26,7 @@ app.get("/health", (_req, res) => res.json({ ok: true }));
 
 app.use("/auth", authRouter);
 app.use("/assistant", assistantRouter);
+app.use("/bridge", bridgeRouter);
 app.use("/points", pointsRouter);
 app.use("/flights", flightsRouter);
 app.use("/files", filesRouter);

@@ -126,7 +126,7 @@ const settingsSchema = z.object({
   assistantName: z.string().min(1).max(80).optional(),
   instructions: z.string().max(4000).optional(),
   preferences: z.record(z.unknown()).optional(),
-  preferredProvider: z.enum(["groq", "gemini"]).optional(),
+  preferredProvider: z.enum(["groq", "gemini", "local"]).optional(),
 });
 
 assistantRouter.put(

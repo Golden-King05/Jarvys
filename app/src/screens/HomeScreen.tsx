@@ -178,12 +178,12 @@ export default function HomeScreen({ visible, onOpenToday, onMapData, verifySign
       return;
     }
 
-    if (result.provider && lastProvider !== null && result.provider !== lastProvider) {
-      const switchText =
-        result.provider === "gemini"
-          ? (result.providerNote ?? "Switched to Gemini for this reply.")
-          : "Back to Groq.";
-      setMessages((prev) => [...prev, { from: "system", text: switchText }]);
+    const switched = !!result.provider && lastProvider !== null && result.provider !== lastProvider;
+    // Say so when their own AI was skipped, or couldn't do all of it.
+    const aboutHome = !!result.providerNote && (result.provider === "local" || result.providerNote.includes("cloud"));
+    if (switched || aboutHome) {
+      const fallback = result.provider === "gemini" ? "Switched to Gemini for this reply." : result.provider === "local" ? "Using your own AI." : "Back to Groq.";
+      setMessages((prev) => [...prev, { from: "system", text: result.providerNote ?? fallback }]);
     }
     if (result.provider) setLastProvider(result.provider);
     if (result.mapData) onMapData(result.mapData);

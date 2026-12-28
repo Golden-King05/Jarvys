@@ -31,7 +31,16 @@ export interface ThinkingRequest {
   reason: string;
 }
 
-export type Provider = "groq" | "gemini";
+export type Provider = "groq" | "gemini" | "local";
+
+export interface HomeStatus {
+  paired: boolean;
+  online: boolean;
+  lastSeen: string | null;
+  models: string[];
+  model: string;
+  cloudFallback: boolean;
+}
 
 // A structured label on a point — a header (e.g. "architecture") and a value
 // (e.g. "Victorian"), so the same header naturally accumulates consistent
@@ -530,8 +539,8 @@ export const api = {
       method: "POST",
       token,
       body: { message, forceReasoningEffort, ...files, now: localNow() },
-      // Reading or converting a file can take a while.
-      timeoutMs: 180000,
+      // Reading a file, or a slow model at home, can take a while.
+      timeoutMs: 285000,
     }),
 
   uploadFile: (baseUrl: string, token: string, name: string, dataBase64: string) =>
@@ -583,6 +592,14 @@ export const api = {
   },
 
   clearMessages: (baseUrl: string, token: string) => request<void>(baseUrl, "/assistant/messages", { method: "DELETE", token }),
+
+  // The user's own AI (server: routes/bridge.ts).
+  homeStatus: (baseUrl: string, token: string) => request<HomeStatus>(baseUrl, "/bridge/status", { token }),
+  homeCode: (baseUrl: string, token: string) => request<{ code: string }>(baseUrl, "/bridge/code", { method: "POST", token }),
+  homeSettings: (baseUrl: string, token: string, changes: { model?: string; cloudFallback?: boolean }) =>
+    request<HomeStatus>(baseUrl, "/bridge/settings", { method: "PUT", token, body: changes }),
+  homeRemove: (baseUrl: string, token: string) => request<void>(baseUrl, "/bridge", { method: "DELETE", token }),
+  homeTest: (baseUrl: string, token: string) => request<{ reply: string; seconds: number }>(baseUrl, "/bridge/test", { method: "POST", token, timeoutMs: 285000 }),
 
   // Reminders, notes, habits and the rest (server: routes/life.ts).
   lifeList: <T>(baseUrl: string, token: string, kind: string) => request<{ items: T[] }>(baseUrl, `/life/items/${kind}`, { token }),

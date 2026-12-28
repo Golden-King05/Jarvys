@@ -127,6 +127,17 @@ await db.executeMultiple(`
 
   CREATE INDEX IF NOT EXISTS idx_life_items_user ON life_items(user_id, kind);
 
+  -- The program on the user's own computer that answers with their own AI.
+  CREATE TABLE IF NOT EXISTS home_bridges (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL UNIQUE,
+    model TEXT NOT NULL DEFAULT '',
+    models_json TEXT NOT NULL DEFAULT '[]',
+    cloud_fallback INTEGER NOT NULL DEFAULT 0,
+    last_seen TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
   -- Barcode inventory: a user's own physical-item catalog, sorted into
   -- categories, each item wearing a locally-generated barcode (never a real
   -- retail one) that scanning looks up to flip checked_out on and off — the

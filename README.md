@@ -201,3 +201,13 @@ Jarvys can't send phone notifications. Use "Add to calendar" on a reminder to ge
 shrinker, calculator, unit and money conversion, timer and stopwatch, date
 math, QR codes, a password maker and a word counter. Apart from the converter
 and money rates, they run entirely on your device.
+
+## Using your own AI
+
+Jarvys can answer chat with an AI running on your own computer (Ollama, LM
+Studio, llama.cpp, or anything with an OpenAI-style address). Open **Settings →
+Your own AI** and follow the steps: a small script
+(`app/public/jarvys-bridge.mjs`) asks the server for your questions and sends
+back your AI's answers. It only makes outgoing connections, so nothing at home
+is opened to the internet.
+

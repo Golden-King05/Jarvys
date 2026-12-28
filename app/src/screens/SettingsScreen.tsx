@@ -13,6 +13,7 @@ import {
 import { api, type Provider } from "../api";
 import { useAuth } from "../AuthContext";
 import ConfirmAction from "../components/ConfirmAction";
+import HomeAI from "../components/HomeAI";
 import { saveToDevice } from "../utils/files";
 import { today } from "../utils/when";
 import { fonts } from "../theme";
@@ -172,11 +173,24 @@ export default function SettingsScreen({ onChatCleared }: { onChatCleared: () =>
         </TouchableOpacity>
       </View>
 
+      {preferredProvider === "local" ? <Text style={styles.hint}>Chat is using your own AI (below).</Text> : null}
+
       {error ? <Text style={styles.error}>{error}</Text> : null}
       {saved ? <Text style={styles.saved}>Saved — synced to your account.</Text> : null}
 
       <View style={styles.spacing}>
         <Button title={saving ? "Saving..." : "Save"} onPress={save} disabled={saving} />
+      </View>
+
+      <View style={styles.spacing}>
+        <HomeAI
+          inUse={preferredProvider === "local"}
+          onUse={async (use) => {
+            const next: Provider = use ? "local" : "groq";
+            await api.updateSettings(baseUrl, token!, { preferredProvider: next });
+            setPreferredProvider(next);
+          }}
+        />
       </View>
 
       <Text style={styles.sectionTitle}>Change password</Text>
