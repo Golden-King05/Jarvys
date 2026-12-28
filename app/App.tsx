@@ -20,7 +20,8 @@ import InventoryScreen from "./src/screens/InventoryScreen";
 import JlosmeScreen from "./src/screens/JlosmeScreen";
 import MapScreen from "./src/screens/MapScreen";
 import SettingsScreen from "./src/screens/SettingsScreen";
-import ToolsScreen from "./src/screens/ToolsScreen";
+import ToolsScreen, { type ToolKey } from "./src/screens/ToolsScreen";
+import TimerBanner from "./src/components/TimerBanner";
 import TodayScreen from "./src/screens/TodayScreen";
 import PlannerScreen from "./src/screens/PlannerScreen";
 import NotesScreen from "./src/screens/NotesScreen";
@@ -33,6 +34,8 @@ function AuthedApp() {
   const [tab, setTab] = useState<Tab>("chat");
   // Changing this starts the chat screen afresh, after its history is cleared.
   const [chatVersion, setChatVersion] = useState(0);
+  // Which tool is open, so coming back to Tools lands where you were.
+  const [tool, setTool] = useState<ToolKey | null>(null);
   // Mounted on first visit and then kept, so the chart keeps your place.
   const [treeOpened, setTreeOpened] = useState(false);
   const [mapData, setMapData] = useState<MapData | null>(null);
@@ -81,8 +84,21 @@ function AuthedApp() {
             <Text style={tab === "genealogy" ? styles.tabActive : styles.tab}>Genealogy</Text>
           </TouchableOpacity>
         </View>
-        <MainMenu current={tab} onPick={setTab} />
+        <MainMenu
+          current={tab}
+          onPick={(next) => {
+            // Choosing Tools while on it goes back to the list of tools.
+            if (next === "tools" && tab === "tools") setTool(null);
+            setTab(next);
+          }}
+        />
       </View>
+      <TimerBanner
+        onOpen={() => {
+          setTool("timer");
+          setTab("tools");
+        }}
+      />
       <View style={styles.flex}>
         <View style={[styles.flex, tab !== "chat" && styles.hidden]}>
           <HomeScreen
@@ -130,7 +146,7 @@ function AuthedApp() {
           </View>
         ) : null}
         {tab === "inventory" ? <InventoryScreen /> : null}
-        {tab === "tools" ? <ToolsScreen /> : null}
+        {tab === "tools" ? <ToolsScreen tool={tool} onPick={setTool} /> : null}
         {tab === "settings" ? <SettingsScreen onChatCleared={() => setChatVersion((n) => n + 1)} /> : null}
         {tab === "today" ? <TodayScreen onOpen={setTab} /> : null}
         {tab === "planner" ? <PlannerScreen /> : null}

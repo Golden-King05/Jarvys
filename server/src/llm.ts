@@ -1327,7 +1327,8 @@ async function runGroqPath(params: {
   // A request about their own reminders or notes gets a small set of tools, to
   // stay within the free allowance.
   const lifeTools = params.life ? [{ type: "function", function: LIFE_DECLARATION }] : [];
-  const baseTools = params.familyFocus ? [SEARCH_WIKIPEDIA_TOOL, SEARCH_WEB_TOOL] : params.life ? [GET_WEATHER_TOOL, SEARCH_WEB_TOOL] : GROQ_TOOLS;
+  // The first answer has to use it, so nothing is claimed without being done.
+  const baseTools = params.familyFocus ? [SEARCH_WIKIPEDIA_TOOL, SEARCH_WEB_TOOL] : params.life ? [] : GROQ_TOOLS;
   const tools = [...baseTools, ...familyTools, ...lifeTools];
   const { history, droppedMessages } = trimHistoryForGroq(
     params.history,
@@ -1405,7 +1406,7 @@ async function runGroqPath(params: {
         tool_choice:
           iteration === 0 && forceForecastTool
             ? { type: "function", function: { name: "get_weather_forecast" } }
-            : iteration === 0 && params.familyFocus
+            : iteration === 0 && (params.familyFocus || params.life)
               ? "required"
               : "auto",
         // Qwen3.6 defaults to an extended "thinking" mode that can burn
@@ -1589,7 +1590,7 @@ export async function getAssistantReply(params: ReplyParams, files: StoredFile[]
   const familyFocus = familyTree && isAboutFamily(params.message, previous);
   const lifeFocus = !familyFocus && life && isAboutLife(params.message) ? life : undefined;
   const result = await replyWithModels(params, familyTree, familyFocus, lifeFocus);
-  if (lifeFocus && result.reply && asksToSave(params.message) && !result.toolsUsed.includes("my_stuff")) {
+  if (lifeFocus && result.reply && asksToSave(params.message) && !lifeFocus.changed) {
     result.reply += "\n\n(Note: nothing was saved.)";
   }
   // A model can claim an edit it never made, so say so from what actually ran.

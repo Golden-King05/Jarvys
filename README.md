@@ -197,3 +197,7 @@ In chat, these work without using any AI allowance: "remind me to … tomorrow a
 
 Jarvys can't send phone notifications. Use "Add to calendar" on a reminder to get an alert.
 
+☰ → **Tools** has a file converter, PDF joining and page picking, a picture
+shrinker, calculator, unit and money conversion, timer and stopwatch, date
+math, QR codes, a password maker and a word counter. Apart from the converter
+and money rates, they run entirely on your device.

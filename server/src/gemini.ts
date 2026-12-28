@@ -1037,7 +1037,9 @@ export async function getGeminiReply(params: {
           ? { toolConfig: { functionCallingConfig: { mode: "ANY", allowedFunctionNames: ["get_weather_forecast"] } } }
           : iteration === 0 && params.familyFocus
             ? { toolConfig: { functionCallingConfig: { mode: "ANY" } } }
-            : {}),
+            : iteration === 0 && params.life
+              ? { toolConfig: { functionCallingConfig: { mode: "ANY", allowedFunctionNames: ["my_stuff"] } } }
+              : {}),
         generationConfig: {
           maxOutputTokens: 4096,
           // gemini-3.x uses thinkingLevel (not the older thinkingBudget,

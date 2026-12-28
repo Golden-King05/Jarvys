@@ -66,6 +66,22 @@ export async function pickRawFile(maxMb: (name: string) => number): Promise<RawF
   return { name: file.name, size: file.size, body: file };
 }
 
+// Several large files at once, for the tools that work on the device itself.
+// Also straight from a tap.
+export async function pickRawFiles(several: boolean, maxMb = 100): Promise<RawFile[]> {
+  if (Platform.OS !== "web") {
+    const one = await pickRawFile(() => maxMb);
+    return one ? [one] : [];
+  }
+  const files = await chooser(several);
+  return files.map((file) => {
+    if (file.size > maxMb * 1024 * 1024) throw tooBig(file.name, maxMb);
+    return { name: file.name, size: file.size, body: file };
+  });
+}
+
+export const bytesOf = async (file: RawFile): Promise<Uint8Array> => (file.body instanceof Uint8Array ? file.body : new Uint8Array(await file.body.arrayBuffer()));
+
 // Must be called straight from a tap, or Safari won't open the chooser.
 export function pickFiles(several = false): Promise<PickedFile[]> {
   if (Platform.OS !== "web") {

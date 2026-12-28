@@ -7,6 +7,8 @@ import { addItem, listItems, removeItem, updateItem, LifeError } from "./store.j
 
 export interface LifeContext {
   userId: string;
+  // Set once the tool has actually saved or changed something.
+  changed?: boolean;
   // The user's wall-clock time, "YYYY-MM-DDTHH:MM".
   now: string;
   city: string;
@@ -21,6 +23,14 @@ const SHOW_LIST = command("(?:what(?:'s|’s| is)|show(?: me)?|read(?: me)?)\\s+
 const NOTE = command("(?:(?:note to self|take a note|make a note|new note|jot (?:this |that )?down|write (?:this |that )?down)\\s*(?::|-|,|\\bthat\\b)|note\\s*:)\\s*([\\s\\S]+)$");
 const REMEMBER = command("remember\\s+(?:that\\s+|(?=(?:my|i|i'm|i’m)\\b))([\\s\\S]+?)[.!]*$");
 const SPENT = command("(?:i\\s+)?(?:just\\s+)?(?:spent|paid)\\s+\\$?(\\d{1,7}(?:\\.\\d{1,2})?)(?:\\s*(?:dollars|bucks))?(?:\\s+(?:on|for|at)\\s+(.+?))?(?:\\s+(today|yesterday))?[.!]*$");
+// "what reminders do I have coming up?"
+const COMING = command(
+  "(?:(?:tell|show|give|read)(?: me)? |list )?(?:(?:what|which|all)(?: are| is)? )?(?:of )?(?:my |the )?(?:upcoming )?(?:reminders|tasks|to[- ]?dos)(?: (?:do )?i (?:have|got))?(?: (?:coming up|set|this week))?\\s*[?.!]*$"
+);
+// "jot down on my to-do list that I need to water the fern Saturday"
+const WRITE_ON_LIST = command(
+  "(?:jot|write|put)(?: this| that)?(?: down)? (?:on|onto) (?:my |the )?([\\w' -]{0,30}?)\\s*list(?:\\s*[:,-]\\s*|\\s+that\\s+|\\s+)(?:i (?:need|have|want) to\\s+)?(.+?)[.!]*$"
+);
 const BRIEF = command(
   "(?:good morning|brief me|daily briefing|what(?:'s|’s| is) my day(?: look(?:ing)? like)?|what(?:'s|’s| is) (?:on )?(?:for )?(?:my plate )?today|what (?:do i (?:have|need to do)|am i doing) today|what(?:'s|’s| is) on my plate(?: today)?)[?.!]*$"
 );
@@ -38,6 +48,16 @@ export async function plainCommand(context: LifeContext, message: string): Promi
   let m: RegExpExecArray | null;
   try {
     if (BRIEF.test(text)) return await briefing(userId, now, city);
+    if (COMING.test(text)) {
+      const open = (await listItems(userId, "task")).filter((t) => !t.done && t.due).sort((a, b) => a.due!.localeCompare(b.due!));
+      if (!open.length) return "You have no reminders with a date. Say “remind me to …” and when.";
+      return `Your reminders:\n${open.slice(0, 20).map((t) => `• ${t.title} (${sayWhen(t.due!, today)})`).join("\n")}`;
+    }
+    if ((m = WRITE_ON_LIST.exec(text))) {
+      const list = await listName(userId, m[1]);
+      const task = await quickTask(userId, m[2], now, list);
+      return `Added to your ${list} list: ${task.title}${task.due ? ` (${sayWhen(task.due, today)})` : ""}.`;
+    }
     // A question about reminding is for the AI.
     if ((m = REMIND.exec(text)) && !text.endsWith("?") && !NOT_A_REMINDER.test(m[1])) {
       const task = await quickTask(userId, m[1], now);
@@ -83,15 +103,19 @@ export async function plainCommand(context: LifeContext, message: string): Promi
   return null;
 }
 
-// Whether the AI should be handed the tool below.
+// Whether the AI should be handed the tool below: about their own things, not
+// just any mention of notes or lists.
 export const isAboutLife = (message: string) =>
-  /\b(remind(er)?s?|to[- ]?dos?|tasks?|(shopping|grocery|packing|to ?do|my) list|lists|notes?|remember|forget|spent|spend(ing)?|expenses?|budget|habits?|my (day|week|schedule)|appointment)\b/i.test(message);
+  /\b(my|i)\b[^.?!]{0,60}\b(reminders?|to[- ]?dos?|tasks?|list|notes?|spending|spent|paid|expenses?|budget|habits?|schedule|appointments?)\b/i.test(message) ||
+  /\b(reminders?|to[- ]?dos?|tasks?|list|notes?|spending|expenses?|budget|habits?|appointments?)\b[^.?!]{0,60}\b(i|my|me)\b/i.test(message) ||
+  asksToSave(message);
 
+// An instruction to save, change or remove something.
 export const asksToSave = (message: string) =>
-  /^\s*(please\s+|can you\s+)?(remind me|add .+ (to|on) .+list|remember that|take a note|make a note|log |mark )/i.test(message);
+  /^\s*(?:(?:hey|ok|okay|jarvys|also|and)[,!]?\s+)*(?:please\s+|can you\s+|could you\s+|would you\s+)*(remind me\b|jot\b|write (?:this |that )?down|note (?:down|that)\b|take a note|make a note|remember (?:that|my|i)\b|(?:add|put)\b.{0,80}\blist\b|log\b.{0,60}(?:\$|\bdollars\b|expense|habit)|(?:cross|check|tick) off\b|mark\b.{0,60}\b(?:done|complete|read)|(?:delete|remove|cancel|finish|complete)\b.{0,60}\b(?:reminder|task|to[- ]?do|note|list|expense|habit))/i.test(message);
 
 export const LIFE_PROMPT =
-  "You can manage the user's reminders, lists, notes, memories, spending and habits with the my_stuff tool. Look things up with it before answering questions about them, and never say something was saved, changed or removed unless the tool said so. To finish or remove something, list first to get its id.";
+  "You can manage the user's reminders, lists, notes, memories, spending and habits with the my_stuff tool. You know nothing about what they have saved until you look it up with the tool, and nothing is saved, changed or removed unless you call it and it says so. Never claim otherwise. To finish or remove something, list first to get its id. Don't work out dates yourself: pass the words, such as 'Saturday', in 'when'.";
 
 export const LIFE_DECLARATION = {
   name: "my_stuff",
@@ -120,6 +144,10 @@ export function lifeTool(context: LifeContext) {
     const text = typeof args.text === "string" ? args.text.trim() : "";
     const id = typeof args.id === "string" ? args.id : "";
     const list = typeof args.list === "string" ? args.list : "";
+    const wrote = (result: object) => {
+      context.changed = true;
+      return result;
+    };
     try {
       switch (args.action) {
         case "list_tasks": {
@@ -131,21 +159,20 @@ export function lifeTool(context: LifeContext) {
           if (!text) return { error: "text is needed" };
           const when = typeof args.when === "string" ? readWhen(args.when, now) : null;
           const task = await addItem(userId, "task", { title: text.slice(0, 200), list: await listName(userId, list), due: when?.due ?? null, repeat: when?.repeat ?? "" });
-          return { saved: { title: task.title, list: task.list, due: task.due ? sayWhen(task.due, today) : null, repeat: task.repeat || undefined } };
+          return wrote({ saved: { title: task.title, list: task.list, due: task.due ? sayWhen(task.due, today) : null, repeat: task.repeat || undefined } });
         }
         case "finish_task": {
           const task = (await listItems(userId, "task")).find((t) => t.id === id);
           if (!task) return { error: "No task with that id. Use list_tasks first." };
-          if (task.done) return { finished: task.title };
-          await toggleTask(userId, task, today);
-          return { finished: task.title };
+          if (!task.done) await toggleTask(userId, task, today);
+          return wrote({ finished: task.title });
         }
         case "delete":
-          return (await removeItem(userId, id)) ? { removed: true } : { error: "Nothing with that id." };
+          return (await removeItem(userId, id)) ? wrote({ removed: true }) : { error: "Nothing with that id." };
         case "add_note":
           if (!text) return { error: "text is needed" };
           await addItem(userId, "note", { body: text.slice(0, 20_000) });
-          return { saved: true };
+          return wrote({ saved: true });
         case "list_notes": {
           const notes = await listItems(userId, "note");
           const found = text ? notes.filter((n) => `${n.title} ${n.body}`.toLowerCase().includes(text.toLowerCase())) : notes;
@@ -154,13 +181,13 @@ export function lifeTool(context: LifeContext) {
         case "remember":
           if (!text) return { error: "text is needed" };
           await addItem(userId, "memory", { text: text.slice(0, 300) });
-          return { saved: true };
+          return wrote({ saved: true });
         case "add_expense": {
           const amount = Number(args.amount);
           if (!(amount > 0)) return { error: "amount is needed" };
           const category = guessCategory(text);
           await addItem(userId, "expense", { amount, note: text.slice(0, 200), category, day: today });
-          return { saved: { amount, category }, month_total: (await spending(userId, today.slice(0, 7))).total };
+          return wrote({ saved: { amount, category }, month_total: (await spending(userId, today.slice(0, 7))).total });
         }
         case "spending": {
           const recent = (await listItems(userId, "expense")).slice(-15).map((e) => ({ id: e.id, amount: e.amount, note: e.note, category: e.category, day: e.day }));
@@ -172,7 +199,7 @@ export function lifeTool(context: LifeContext) {
           const habit = (await listItems(userId, "habit")).find((h) => h.id === id || h.name.toLowerCase() === text.toLowerCase());
           if (!habit) return { error: "No habit like that. Use list_habits." };
           if (!habit.days.includes(today)) await updateItem(userId, habit.id, { days: [...habit.days, today] });
-          return { marked: habit.name };
+          return wrote({ marked: habit.name });
         }
         case "today":
           return { summary: await briefing(userId, now, city) };

@@ -1,4 +1,4 @@
-import { geocode } from "./geo.js";
+import { findTown } from "./townLookup.js";
 
 const FORECAST_URL = "https://api.open-meteo.com/v1/forecast";
 
@@ -70,7 +70,7 @@ interface Conditions {
 // get_local_time tools share this instead of needing two different free
 // APIs; each just surfaces the fields it cares about.
 export async function getConditions(place: string): Promise<Conditions | { error: string }> {
-  const point = await geocode(place);
+  const point = await findTown(place);
   if ("error" in point) return point;
 
   const params = new URLSearchParams({
@@ -134,8 +134,23 @@ export interface Forecast {
 // Same Open-Meteo endpoint as getConditions, just asking for daily
 // aggregates instead of the current snapshot — free, no API key, up to 16
 // days out.
+// The free service limits how often it can be asked, and the Today page asks a lot.
+const recent = new Map<string, { at: number; value: Forecast }>();
+
 export async function getForecast(place: string, days = 5): Promise<Forecast | { error: string }> {
-  const point = await geocode(place);
+  const key = `${days}:${place.trim().toLowerCase()}`;
+  const hit = recent.get(key);
+  if (hit && Date.now() - hit.at < 15 * 60_000) return hit.value;
+  const value = await fetchForecast(place, days);
+  if (!("error" in value)) {
+    if (recent.size > 200) recent.clear();
+    recent.set(key, { at: Date.now(), value });
+  }
+  return value;
+}
+
+async function fetchForecast(place: string, days: number): Promise<Forecast | { error: string }> {
+  const point = await findTown(place);
   if ("error" in point) return point;
 
   const params = new URLSearchParams({
@@ -146,7 +161,11 @@ export async function getForecast(place: string, days = 5): Promise<Forecast | {
     timezone: "auto",
     forecast_days: String(Math.min(Math.max(1, Math.round(days)), 16)),
   });
-  const res = await fetch(`${FORECAST_URL}?${params}`);
+  let res = await fetch(`${FORECAST_URL}?${params}`);
+  if (res.status === 429 || res.status >= 500) {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    res = await fetch(`${FORECAST_URL}?${params}`);
+  }
   if (!res.ok) {
     return { error: `Forecast lookup failed (${res.status})` };
   }

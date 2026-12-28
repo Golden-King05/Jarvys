@@ -15,4 +15,10 @@ const config = getDefaultConfig(__dirname);
 // gracefully.
 config.resolver.assetExts = [...config.resolver.assetExts, "wasm"];
 
+// pdf-lib (the PDF tools) breaks in the web build if Metro picks tslib's
+// ES-module wrapper, so always hand it the plain one.
+const tslib = require("path").join(__dirname, "node_modules", "tslib", "tslib.js");
+config.resolver.resolveRequest = (context, moduleName, platform) =>
+  moduleName === "tslib" ? { type: "sourceFile", filePath: tslib } : context.resolveRequest(context, moduleName, platform);
+
 module.exports = config;
