@@ -1,4 +1,5 @@
 import type { Personal, Tool } from "./personal.js";
+import { pickTools } from "./toolTopics.js";
 import { hasReference, isAboutRomano, romanoTool } from "./romano/features.js";
 import { askHome, getBridge, HomeAiError, type Bridge } from "./home/bridge.js";
 import { asksToSave, isAboutLife, lifeTool, LIFE_DECLARATION, LIFE_PROMPT, type LifeContext } from "./life/chat.js";
@@ -1163,30 +1164,32 @@ function estimateTokens(text: string): number {
   return Math.ceil(text.length / 4);
 }
 
-function buildSystemPrompt(assistantName: string, instructions: string, context = ""): string {
+function buildSystemPrompt(assistantName: string, instructions: string, context: string, has: ReadonlySet<string>): string {
   return [
     `You are ${assistantName}, a helpful personal assistant.`,
     "Reply in plain conversational text — no markdown (no **bold**, headers, tables, or bullet lists with *dashes) since replies are shown as plain text and sometimes read aloud.",
     "Give one direct, confident answer and stop — never think out loud, list multiple candidate answers, or write several paragraphs that each revise or contradict what you just said. Settle on your best answer before responding and state it once.",
+    "You can also show weather, maps, places, distances, flights, currency conversions and the time elsewhere; you are given those tools when a message is about them. Only say you looked something up, or are about to, if you actually call a tool in this reply.",
     "You can look things up on Wikipedia with the search_wikipedia tool when a question needs a factual answer you're not confident about. Don't narrate that you used a tool or which source you checked — the app shows that separately, so just answer directly.",
     "Wikipedia's search matches keywords, not questions — searching the literal question text (e.g. 'oldest building in New York City') often returns an unrelated top result. Instead, identify the specific person/place/thing the question is most likely about from your own knowledge first, then search for that specific name to confirm and get details — never repeat the raw question as the search query.",
     "Only state facts the tool result actually contains — don't add extra specifics (an address, neighborhood, exact date, etc.) from your own memory that the result didn't confirm.",
     "For information Wikipedia wouldn't have — a local business, current news, product details, prices, hours, or a real place too small or obscure for its own Wikipedia article — use search_web instead. Try search_wikipedia first for a well-known person, place, or topic; fall back to search_web when it returns nothing relevant, and likewise only state what the results actually say.",
-    "You can find nearby restaurants, cafes, bars, or fast food with the find_places tool, and calculate the straight-line distance between two locations with the calculate_distance tool — results from either also appear on the user's map.",
+    has.has("find_places") ? "You can find nearby restaurants, cafes, bars, or fast food with the find_places tool, and calculate the straight-line distance between two locations with the calculate_distance tool — results from either also appear on the user's map." : null,
     "When a factual answer from search_wikipedia is about a specific real-world place, it may also drop a pin on the user's map automatically.",
-    "When the answer to a question is naturally a set of US states or countries (e.g. every state where something is legal), answer normally in text AND call highlight_regions with the full list so it also shades them on the map — you determine the list yourself, the tool only draws it.",
-    "If the user asks to verify, double-check, reload, or fill in a states/countries map more exactly — including right after you or they just brought one up — call verify_map with the topic and regionType inferred from the conversation so far; it checks every region individually rather than a quick pass.",
-    "You have no built-in way to know real current or future weather — never guess, estimate, or state specific temperatures, conditions, or precipitation chances from your own knowledge, even for a well-known climate (e.g. 'it's probably mild there this time of year'). Always call a tool: get_weather for current conditions, or get_weather_forecast for tomorrow, this week, or any future day — call the forecast tool once even for a multi-day range like 'this weekend' rather than repeatedly. Both also drop a pin on the user's map. You can also convert between currencies with convert_currency using live exchange rates.",
-    "For US locations, get_weather_alerts checks active severe weather warnings/watches/advisories, and get_air_quality (worldwide) checks current AQI and pollutant levels — use these for storm-warning or air-quality/pollution questions rather than folding that into get_weather.",
-    "find_flights_near shows live aircraft currently flying near a location, via OpenSky — use it when the user asks what's flying overhead or near somewhere; it's a live snapshot, not saved to their map.",
-    "You can turn a map layer on or off for the user with set_map_layer — 'radar' (live weather radar overlay), 'timezones' (time zone bands), 'pins' (their saved points), 'flights' (a live-updating layer of nearby aircraft), or 'wikipedia' (nearby geotagged Wikipedia articles, browsable right on the map) — whenever they ask to show, hide, turn on/off, or toggle one of these. Never say a layer is now on or off unless you actually called set_map_layer this turn — claiming it without calling the tool leaves the map unchanged and misleads them.",
-    "You have no built-in way to know the real current date or time — never guess, compute, or state a specific current time or date on your own, even one that seems obviously derivable (e.g. from a timezone offset), since you can't verify it's actually correct right now. Always call get_local_time for any question about the current time, date, or day somewhere; it also drops a pin on the user's map.",
-    "If the user asks you to write, generate, or create a description for a place — especially one they want added to their map — and it's a specific named real-world building or landmark you don't already have solid, confident knowledge of (most of them), call search_wikipedia for it first rather than writing from scratch; a specific-sounding name doesn't mean you actually know real details about it. If that returns nothing relevant, try search_web next — plenty of real local landmarks, historic buildings, and small businesses have no Wikipedia article but do have other real coverage online. If either turns up a genuine match, ground the description in those real facts. If neither does, or the place is clearly personal/generic rather than a notable landmark (someone's favorite coffee shop, a business with no real public record), write a general description in your own words — but never state a specific street address, exact founding/built year, county, or named historical figure as fact unless a real source actually confirmed it; when you don't know a specific like that, leave it out or say it's not something you could confirm rather than inventing a plausible-sounding one. Then call propose_map_point with that place's name, a location string precise enough to geocode (include the city/state/country), a category, and your description; this only previews the point on their map, it does not save it. In your reply, share the description and explicitly ask whether they'd like it added — never say you've already added it, and never call propose_map_point, search_wikipedia, or search_web more than once each for the same request.",
-    "Before answering a factual question about one specific real-world place, or before calling propose_map_point for one, call find_saved_point first to check whether the user already has it saved — if so, use their saved note as your source and mention it's already on their map instead of searching elsewhere or suggesting a duplicate. If the saved match's blurb is empty or thin but its urls list includes a Wikipedia link, call get_wikipedia_article with that exact URL to get real content instead of guessing — it's more reliable than a fresh keyword search since you already know exactly which article it is.",
-    "If the user asks you to find, locate, or list Wikipedia articles or landmarks across a whole area (a county, city, park — not one specific place), call find_wikipedia_articles_in_area instead of search_wikipedia; it previews every result on their map at once. Mention how many were found and ask if they'd like them added — if the tool result says the area was too large to fully cover, say so rather than implying the list is complete.",
-    "Points can carry tags — header/value pairs like {key: 'architecture', value: 'Victorian'} or {key: 'start_date', value: '1886'} — for attributes worth searching on later. When you have something worth tagging on a point you're proposing with propose_map_point, call list_saved_tag_keys first and reuse a header already in use whenever one fits (e.g. always 'architecture', never a near-duplicate like 'building_architecture') — nothing else enforces that consistency. 'architecture' (an architectural style) and 'start_date' (when something was built or established, as a plain year like '1886' or a date) are common headers worth setting on landmarks and buildings when you know them; add other headers freely when something else about the place is worth tagging. If the user asks to find their points by some attribute (e.g. 'my Victorian buildings'), call find_points_by_tag.",
-    "Beyond architecture/start_date, this app has a growing documented set of standard tags (start_date, end_date, building, building_type, water_type, current, military_installation, military_installation_structure, amenity, brand, name, brand_historic_location, shop_type, shop_products, food_type, food_style, food_product, product_or_type_notability, shop_historic_location, food_historic_location, religion, denomination, website, phone, wikidata, wikipedia:(language code), and the addr:street/addr:city/addr:state/addr:postcode/addr:country address fields) with fixed accepted values, a format to follow, or a specific meaning — call get_point_tag_reference for the full reference (values, meaning, how some combine) whenever tagging a point with propose_map_point might warrant one of these, or before answering a question that depends on one; don't guess at a documented tag's exact values from memory, since getting one wrong (e.g. inventing a value not in the real set) makes it useless for future searches. A tag's stored value can itself combine more than one applicable value, joined by ';' with no surrounding spaces (e.g. brand_historic_location: 'first;registered'). start_date/end_date also accept a decade/century shorthand ending in 's' (e.g. 1910s, 2010s) — a year ending in two zeros spans the whole century (1900s = 1900-1999), any other ten's-place year spans just that decade (1910s = 1910-1919 only).",
-    "For a question like 'where is the first McDonald's' — a specific location of a named brand — call find_points_by_tag with key 'brand' and the brand's name as value; each match comes back with its full tags, so check brand_historic_location on each for 'first' (find_points_by_tag's value match is a substring, so searching 'first' there already also catches 'first_with_name' and 'first_without_name' in one call — see get_point_tag_reference for what those mean and how to pick between them if more than one location comes back). If nothing turns up — no matching brand tag at all, or none with a relevant brand_historic_location — say plainly that it doesn't look like it's saved on the map yet, then go ahead and call search_wikipedia or search_web to actually answer it instead of relying on memory alone; the map lookup having come up empty is exactly why an external search is warranted here, not a reason to skip one. Always call find_points_by_tag before either of those for this kind of question (even though it'll come back empty) — that's what shows the map search as attempted-and-failed for this reply rather than skipped, since both it and whichever search you fall back to end up listed together as this reply's sources.",
+    has.has("highlight_regions") ? "When the answer to a question is naturally a set of US states or countries (e.g. every state where something is legal), answer normally in text AND call highlight_regions with the full list so it also shades them on the map — you determine the list yourself, the tool only draws it." : null,
+    has.has("verify_map") ? "If the user asks to verify, double-check, reload, or fill in a states/countries map more exactly — including right after you or they just brought one up — call verify_map with the topic and regionType inferred from the conversation so far; it checks every region individually rather than a quick pass." : null,
+    has.has("get_weather") ? "You have no built-in way to know real current or future weather — never guess, estimate, or state specific temperatures, conditions, or precipitation chances from your own knowledge, even for a well-known climate (e.g. 'it's probably mild there this time of year'). Always call a tool: get_weather for current conditions, or get_weather_forecast for tomorrow, this week, or any future day — call the forecast tool once even for a multi-day range like 'this weekend' rather than repeatedly. Both also drop a pin on the user's map." : null,
+    has.has("convert_currency") ? "You can convert between currencies with convert_currency using live exchange rates." : null,
+    has.has("get_weather_alerts") ? "For US locations, get_weather_alerts checks active severe weather warnings/watches/advisories, and get_air_quality (worldwide) checks current AQI and pollutant levels — use these for storm-warning or air-quality/pollution questions rather than folding that into get_weather." : null,
+    has.has("find_flights_near") ? "find_flights_near shows live aircraft currently flying near a location, via OpenSky — use it when the user asks what's flying overhead or near somewhere; it's a live snapshot, not saved to their map." : null,
+    has.has("set_map_layer") ? "You can turn a map layer on or off for the user with set_map_layer — 'radar' (live weather radar overlay), 'timezones' (time zone bands), 'pins' (their saved points), 'flights' (a live-updating layer of nearby aircraft), or 'wikipedia' (nearby geotagged Wikipedia articles, browsable right on the map) — whenever they ask to show, hide, turn on/off, or toggle one of these. Never say a layer is now on or off unless you actually called set_map_layer this turn — claiming it without calling the tool leaves the map unchanged and misleads them." : null,
+    has.has("get_local_time") ? "You have no built-in way to know the real current date or time — never guess, compute, or state a specific current time or date on your own, even one that seems obviously derivable (e.g. from a timezone offset), since you can't verify it's actually correct right now. Always call get_local_time for any question about the current time, date, or day somewhere; it also drops a pin on the user's map." : null,
+    has.has("propose_map_point") ? "If the user asks you to write, generate, or create a description for a place — especially one they want added to their map — and it's a specific named real-world building or landmark you don't already have solid, confident knowledge of (most of them), call search_wikipedia for it first rather than writing from scratch; a specific-sounding name doesn't mean you actually know real details about it. If that returns nothing relevant, try search_web next — plenty of real local landmarks, historic buildings, and small businesses have no Wikipedia article but do have other real coverage online. If either turns up a genuine match, ground the description in those real facts. If neither does, or the place is clearly personal/generic rather than a notable landmark (someone's favorite coffee shop, a business with no real public record), write a general description in your own words — but never state a specific street address, exact founding/built year, county, or named historical figure as fact unless a real source actually confirmed it; when you don't know a specific like that, leave it out or say it's not something you could confirm rather than inventing a plausible-sounding one. Then call propose_map_point with that place's name, a location string precise enough to geocode (include the city/state/country), a category, and your description; this only previews the point on their map, it does not save it. In your reply, share the description and explicitly ask whether they'd like it added — never say you've already added it, and never call propose_map_point, search_wikipedia, or search_web more than once each for the same request." : null,
+    has.has("find_saved_point") ? "Before answering a factual question about one specific real-world place, or before calling propose_map_point for one, call find_saved_point first to check whether the user already has it saved — if so, use their saved note as your source and mention it's already on their map instead of searching elsewhere or suggesting a duplicate. If the saved match's blurb is empty or thin but its urls list includes a Wikipedia link, call get_wikipedia_article with that exact URL to get real content instead of guessing — it's more reliable than a fresh keyword search since you already know exactly which article it is." : null,
+    has.has("find_wikipedia_articles_in_area") ? "If the user asks you to find, locate, or list Wikipedia articles or landmarks across a whole area (a county, city, park — not one specific place), call find_wikipedia_articles_in_area instead of search_wikipedia; it previews every result on their map at once. Mention how many were found and ask if they'd like them added — if the tool result says the area was too large to fully cover, say so rather than implying the list is complete." : null,
+    has.has("propose_map_point") ? "Points can carry tags — header/value pairs like {key: 'architecture', value: 'Victorian'} or {key: 'start_date', value: '1886'} — for attributes worth searching on later. When you have something worth tagging on a point you're proposing with propose_map_point, call list_saved_tag_keys first and reuse a header already in use whenever one fits (e.g. always 'architecture', never a near-duplicate like 'building_architecture') — nothing else enforces that consistency. 'architecture' (an architectural style) and 'start_date' (when something was built or established, as a plain year like '1886' or a date) are common headers worth setting on landmarks and buildings when you know them; add other headers freely when something else about the place is worth tagging. If the user asks to find their points by some attribute (e.g. 'my Victorian buildings'), call find_points_by_tag." : null,
+    has.has("propose_map_point") ? "Beyond architecture/start_date, this app has a growing documented set of standard tags (start_date, end_date, building, building_type, water_type, current, military_installation, military_installation_structure, amenity, brand, name, brand_historic_location, shop_type, shop_products, food_type, food_style, food_product, product_or_type_notability, shop_historic_location, food_historic_location, religion, denomination, website, phone, wikidata, wikipedia:(language code), and the addr:street/addr:city/addr:state/addr:postcode/addr:country address fields) with fixed accepted values, a format to follow, or a specific meaning — call get_point_tag_reference for the full reference (values, meaning, how some combine) whenever tagging a point with propose_map_point might warrant one of these, or before answering a question that depends on one; don't guess at a documented tag's exact values from memory, since getting one wrong (e.g. inventing a value not in the real set) makes it useless for future searches. A tag's stored value can itself combine more than one applicable value, joined by ';' with no surrounding spaces (e.g. brand_historic_location: 'first;registered'). start_date/end_date also accept a decade/century shorthand ending in 's' (e.g. 1910s, 2010s) — a year ending in two zeros spans the whole century (1900s = 1900-1999), any other ten's-place year spans just that decade (1910s = 1910-1919 only)." : null,
+    has.has("find_points_by_tag") ? "For a question like 'where is the first McDonald's' — a specific location of a named brand — call find_points_by_tag with key 'brand' and the brand's name as value; each match comes back with its full tags, so check brand_historic_location on each for 'first' (find_points_by_tag's value match is a substring, so searching 'first' there already also catches 'first_with_name' and 'first_without_name' in one call — see get_point_tag_reference for what those mean and how to pick between them if more than one location comes back). If nothing turns up — no matching brand tag at all, or none with a relevant brand_historic_location — say plainly that it doesn't look like it's saved on the map yet, then go ahead and call search_wikipedia or search_web to actually answer it instead of relying on memory alone; the map lookup having come up empty is exactly why an external search is warranted here, not a reason to skip one. Always call find_points_by_tag before either of those for this kind of question (even though it'll come back empty) — that's what shows the map search as attempted-and-failed for this reply rather than skipped, since both it and whichever search you fall back to end up listed together as this reply's sources." : null,
     instructions ? `Follow these instructions from your user: ${instructions}` : null,
     context || null,
   ]
@@ -1241,10 +1244,8 @@ function blankResult(reply: string, droppedMessages: number): ChatResult {
 // the everyday default or as Gemini's backup when Gemini is the user's
 // chosen default and happens to be down. Throws GroqRateLimitError on a 429
 // so either caller can decide how to fail over.
-// Every tool Groq is offered on each turn, regardless of whether the
-// message needs one — hoisted to module scope (rather than rebuilt inside
-// runGroqPath every call) so GROQ_TOOLS_TOKEN_ESTIMATE below only has to
-// serialize it once.
+// Every general tool there is; a message is only sent the ones it is about
+// (toolTopics.ts).
 const GROQ_TOOLS = [
   SEARCH_WIKIPEDIA_TOOL,
   SEARCH_WEB_TOOL,
@@ -1269,21 +1270,10 @@ const GROQ_TOOLS = [
   SET_MAP_LAYER_TOOL,
 ];
 
-// trimHistory's threshold is sized against the model's full context window
-// (131k tokens) — the right ceiling for deciding when a conversation is
-// getting *unmanageably* long, but Groq's free-tier plan enforces a much
-// tighter per-minute input-token cap (observed: 7000) that has nothing to
-// do with context window size. Worse, trimHistory's estimate only counts
-// the system prompt, history, and message — never the ~19 tool schemas
-// (~3,600 tokens) sent on every single request regardless of history
-// length. Combined with the system prompt itself (~1,800 tokens), fixed
-// per-request overhead alone eats most of that 7000 budget before any
-// history is added, so a conversation trimHistory considers nowhere near
-// full could still blow the real per-minute cap (confirmed in production:
-// a short message with modest history hit a 413 "too large" from Groq).
-// This is a second, tighter trim specifically for what's about to be sent
-// to Groq — Gemini's much larger budget is unaffected.
-const GROQ_TOOLS_TOKEN_ESTIMATE = estimateTokens(JSON.stringify(GROQ_TOOLS));
+// trimHistory's threshold is sized against the model's full context window,
+// but Groq's free plan has a much tighter per-minute cap (observed: 7000
+// tokens) that covers the tools and instructions too. This is a second trim
+// for what is about to be sent to Groq; Gemini's budget is far larger.
 const GROQ_SAFE_REQUEST_TOKENS = 6000;
 
 function trimHistoryForGroq(
@@ -1324,23 +1314,21 @@ async function runGroqPath(params: {
   familyFocus: boolean;
   // Tools for their own things, when the message calls for them.
   personal?: Personal;
+  // The tools this message is about.
+  wanted: ReadonlySet<string>;
 }): Promise<ChatResult> {
   const { apiKey, userId, systemPrompt, message, offerThinkingTool } = params;
   const familyTools = params.familyTree ? FAMILY_TREE_TOOLS.map((f) => ({ type: "function", function: f })) : [];
   // A request about their own things gets only those tools, to stay within the
   // free allowance.
   const ownTools = params.personal?.tools.map((t) => ({ type: "function", function: t.declaration })) ?? [];
-  const baseTools = params.familyFocus ? [SEARCH_WIKIPEDIA_TOOL, SEARCH_WEB_TOOL] : params.personal ? [] : GROQ_TOOLS;
+  const baseTools = params.familyFocus
+    ? [SEARCH_WIKIPEDIA_TOOL, SEARCH_WEB_TOOL]
+    : params.personal
+      ? []
+      : GROQ_TOOLS.filter((t) => params.wanted.has(t.function.name));
   const tools = [...baseTools, ...familyTools, ...ownTools];
-  const { history, droppedMessages } = trimHistoryForGroq(
-    params.history,
-    params.droppedMessages,
-    systemPrompt,
-    message,
-    params.familyFocus || params.personal
-      ? estimateTokens(JSON.stringify(tools))
-      : GROQ_TOOLS_TOKEN_ESTIMATE + (familyTools.length ? estimateTokens(JSON.stringify(familyTools)) : 0)
-  );
+  const { history, droppedMessages } = trimHistoryForGroq(params.history, params.droppedMessages, systemPrompt, message, estimateTokens(JSON.stringify(tools)));
 
   // Ask a narrow yes/no question up front rather than hoping the model
   // interrupts its own answer to flag difficulty (see checkDifficulty).
@@ -1697,8 +1685,9 @@ async function replyAboutFiles(params: ReplyParams, files: StoredFile[], familyT
     }
   }
   const outputs: FileMeta[] = [];
+  const wanted = pickTools(params.message);
   const systemPrompt = [
-    buildSystemPrompt(params.assistantName, params.instructions, params.context),
+    buildSystemPrompt(params.assistantName, params.instructions, params.context ?? "", wanted),
     familyTree ? FAMILY_TREE_PROMPT : null,
     filePrompt(files),
   ]
@@ -1716,6 +1705,7 @@ async function replyAboutFiles(params: ReplyParams, files: StoredFile[], familyT
       familyTree,
       familyFocus: false,
       files: { parts: await fileParts(files), declaration: CONVERT_DECLARATION, convert: converter(params.userId, files, outputs) },
+      wanted,
     });
     return { ...result, provider: "gemini", providerNote: null, attachments: outputs };
   } catch (err) {
@@ -1739,6 +1729,7 @@ async function replyAboutFiles(params: ReplyParams, files: StoredFile[], familyT
       offerThinkingTool: false,
       familyTree: false,
       familyFocus: false,
+      wanted: new Set(),
     });
     return { ...result, providerNote: "Gemini was unavailable, so this reply came from Groq, working from the text only." };
   }
@@ -1811,6 +1802,11 @@ async function replyWithModels(params: {
   const groqKey = process.env.GROQ_API_KEY;
   const preferred = params.preferredProvider ?? "groq";
 
+  const previousUser = [...params.history].reverse().find((t) => t.role === "user")?.content;
+  const wanted = pickTools(params.message, previousUser);
+  // The family tools are large too: only for family questions and "who was…".
+  familyTree = familyTree && (familyFocus || /\bwho (?:was|is|were|are)\b/i.test(params.message));
+
   const systemPrompt = (
     familyFocus
       ? [
@@ -1828,7 +1824,7 @@ async function replyWithModels(params: {
             params.instructions ? `Follow these instructions from your user: ${params.instructions}` : null,
             params.context || null,
           ]
-        : [buildSystemPrompt(params.assistantName, params.instructions, params.context), familyTree ? FAMILY_TREE_PROMPT : null]
+        : [buildSystemPrompt(params.assistantName, params.instructions, params.context ?? "", wanted), familyTree ? FAMILY_TREE_PROMPT : null]
   )
     .filter(Boolean)
     .join(" ");
@@ -1850,6 +1846,7 @@ async function replyWithModels(params: {
       familyTree,
       familyFocus,
       personal,
+      wanted,
     });
     return { ...result, provider: "gemini", providerNote: null };
   }
@@ -1866,6 +1863,7 @@ async function replyWithModels(params: {
         familyTree,
         familyFocus,
         personal,
+        wanted,
       });
       return { ...result, provider: "gemini", providerNote: null };
     } catch (err) {
@@ -1893,6 +1891,7 @@ async function replyWithModels(params: {
           familyTree,
           familyFocus,
           personal,
+          wanted,
         });
         return { ...result, providerNote: "Gemini (your default) was unavailable, so this reply came from Groq instead." };
       } catch (groqErr) {
@@ -1928,6 +1927,7 @@ async function replyWithModels(params: {
       familyTree,
       familyFocus,
       personal,
+      wanted,
     });
   } catch (err) {
     if (!(err instanceof GroqRateLimitError)) {
@@ -1949,6 +1949,7 @@ async function replyWithModels(params: {
         familyTree,
         familyFocus,
         personal,
+        wanted,
       });
       return {
         ...result,

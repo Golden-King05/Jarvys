@@ -972,6 +972,8 @@ export async function getGeminiReply(params: {
   files?: { parts: GeminiPart[]; declaration: object; convert: (args: Record<string, unknown>) => Promise<object> };
   // The reminders-and-notes tool, when the message calls for it.
   personal?: Personal;
+  // The tools this message is about.
+  wanted: ReadonlySet<string>;
 }): Promise<ChatResult> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
@@ -1025,8 +1027,8 @@ export async function getGeminiReply(params: {
         tools: [
           {
             functionDeclarations: [
-              ...SEARCH_WIKIPEDIA_TOOL.functionDeclarations.filter(
-                (f) => !params.familyFocus || f.name === "search_wikipedia" || f.name === "search_web"
+              ...SEARCH_WIKIPEDIA_TOOL.functionDeclarations.filter((f) =>
+                params.familyFocus ? f.name === "search_wikipedia" || f.name === "search_web" : params.wanted.has(f.name)
               ),
               ...(params.familyTree ? FAMILY_TREE_TOOLS : []),
               ...(params.files ? [params.files.declaration] : []),
