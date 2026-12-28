@@ -1,4 +1,5 @@
 import { geocode } from "./geo.js";
+import type { ForecastDay } from "./weather.js";
 
 const NWS_BASE = "https://api.weather.gov";
 // NWS requires a descriptive User-Agent identifying the app (see
@@ -77,6 +78,54 @@ export async function getNwsForecast(place: string, periods = 6): Promise<NwsFor
       detailedForecast: p.detailedForecast,
     })),
   };
+}
+
+const iconFor = (words: string) =>
+  /thunder/i.test(words) ? "⛈️"
+  : /snow|sleet|flurr|blizzard|ice|freezing/i.test(words) ? "🌨️"
+  : /rain|shower|drizzle/i.test(words) ? "🌧️"
+  : /fog|haze|smoke/i.test(words) ? "🌫️"
+  : /partly|mostly sunny|mostly clear/i.test(words) ? "⛅"
+  : /cloud|overcast/i.test(words) ? "☁️"
+  : /sunny|clear/i.test(words) ? "☀️"
+  : "🌡️";
+
+interface NwsDayPeriod {
+  startTime: string;
+  isDaytime: boolean;
+  temperature: number;
+  probabilityOfPrecipitation: { value: number | null };
+  shortForecast: string;
+}
+
+// The same forecast a day at a time (high, low and chance of rain), for a
+// point already looked up.
+export async function getNwsDays(lat: number, lon: number, days: number): Promise<ForecastDay[] | null> {
+  const headers = { "User-Agent": USER_AGENT, Accept: "application/geo+json" };
+  const pointRes = await fetch(`${NWS_BASE}/points/${lat.toFixed(4)},${lon.toFixed(4)}`, { headers, signal: AbortSignal.timeout(10_000) });
+  if (!pointRes.ok) return null;
+  const forecastRes = await fetch(((await pointRes.json()) as NwsPointResponse).properties.forecast, { headers, signal: AbortSignal.timeout(10_000) });
+  if (!forecastRes.ok) return null;
+  const periods = ((await forecastRes.json()) as { properties: { periods: NwsDayPeriod[] } }).properties.periods;
+
+  const byDate = new Map<string, { day?: NwsDayPeriod; night?: NwsDayPeriod }>();
+  for (const p of periods) {
+    const date = p.startTime.slice(0, 10);
+    const entry = byDate.get(date) ?? {};
+    entry[p.isDaytime ? "day" : "night"] = p;
+    byDate.set(date, entry);
+  }
+  return [...byDate].slice(0, days).map(([date, { day, night }]) => {
+    const main = (day ?? night)!;
+    return {
+      date,
+      highF: main.temperature,
+      lowF: (night ?? day)!.temperature,
+      condition: main.shortForecast.toLowerCase(),
+      icon: iconFor(main.shortForecast),
+      precipitationChance: Math.max(day?.probabilityOfPrecipitation.value ?? 0, night?.probabilityOfPrecipitation.value ?? 0),
+    };
+  });
 }
 
 interface NwsAlertsResponse {

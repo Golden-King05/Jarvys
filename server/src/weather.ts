@@ -1,3 +1,4 @@
+import { getNwsDays } from "./nws.js";
 import { findTown } from "./townLookup.js";
 
 const FORECAST_URL = "https://api.open-meteo.com/v1/forecast";
@@ -167,7 +168,11 @@ async function fetchForecast(place: string, days: number): Promise<Forecast | { 
     res = await fetch(`${FORECAST_URL}?${params}`);
   }
   if (!res.ok) {
-    return { error: `Forecast lookup failed (${res.status})` };
+    // The free service shares its limit among everyone at the server's
+    // address. For US towns the Weather Service can answer instead.
+    const us = await getNwsDays(point.lat, point.lon, days).catch(() => null);
+    if (us?.length) return { location: point.name, lat: point.lat, lon: point.lon, timezone: "", days: us };
+    return { error: "The weather service is busy. Please try again in a little while." };
   }
   const data = (await res.json()) as OpenMeteoDailyResponse;
 
