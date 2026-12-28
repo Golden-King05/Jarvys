@@ -12,7 +12,7 @@ import { flightToMapPoint, getFlightsInBoundingBox } from "./flights.js";
 import { calculateDistance, categoryIcon, findPlaces, geocode, geocodeArea } from "./geo.js";
 import { CONVERT_DECLARATION, converter, fileParts, filePrompt, textOf } from "./fileChat.js";
 import type { FileMeta, StoredFile } from "./fileStore.js";
-import { getGeminiReply, verifyRegionStatuses } from "./gemini.js";
+import { geminiIsHanging, getGeminiReply, verifyRegionStatuses } from "./gemini.js";
 import {
   asksForChange,
   FAMILY_TREE_PROMPT,
@@ -1867,7 +1867,9 @@ async function replyWithModels(params: {
   context?: string;
 }, familyTree: boolean, familyFocus: boolean, personal?: Personal): Promise<ChatResult> {
   const groqKey = process.env.GROQ_API_KEY;
-  const preferred = params.preferredProvider ?? "groq";
+  // Gemini not answering lately: go straight to Groq and say so.
+  const skipped = params.preferredProvider === "gemini" && !!groqKey && geminiIsHanging();
+  const preferred = skipped ? "groq" : (params.preferredProvider ?? "groq");
 
   const previousUser = [...params.history].reverse().find((t) => t.role === "user")?.content;
   const wanted = pickTools(params.message, previousUser);
@@ -1983,7 +1985,7 @@ async function replyWithModels(params: {
   }
 
   try {
-    return await runGroqPath({
+    const result = await runGroqPath({
       apiKey: groqKey,
       userId: params.userId,
       systemPrompt,
@@ -1996,6 +1998,7 @@ async function replyWithModels(params: {
       personal,
       wanted,
     });
+    return skipped ? { ...result, providerNote: "Gemini (your default) isn't answering just now, so this reply came from Groq." } : result;
   } catch (err) {
     if (!(err instanceof GroqRateLimitError)) {
       throw err;

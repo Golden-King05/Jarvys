@@ -959,6 +959,10 @@ async function geminiDailyRateLimit(): Promise<DailyRateLimit> {
 // free tier allows 250,000 tokens/minute, which is why harder questions and
 // Groq overflow both land here instead of retrying Groq with a budget that
 // was never going to be enough.
+// When Gemini last failed to answer at all.
+let hungAt = 0;
+export const geminiIsHanging = () => Date.now() - hungAt < 10 * 60_000;
+
 export async function getGeminiReply(params: {
   userId: string;
   systemPrompt: string;
@@ -1029,7 +1033,7 @@ export async function getGeminiReply(params: {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       // A request that never comes back should hand over to the other model.
-      signal: AbortSignal.timeout(params.thinking || params.files ? 90_000 : 30_000),
+      signal: AbortSignal.timeout(params.thinking || params.files ? 90_000 : 20_000),
       body: JSON.stringify({
         contents,
         systemInstruction: { parts: [{ text: params.systemPrompt }] },
@@ -1053,7 +1057,22 @@ export async function getGeminiReply(params: {
         },
       }),
     });
-    let res = await send();
+    let res: Response;
+    try {
+      res = await send();
+    } catch (err) {
+      // No answer at all: the other model may well be fine.
+      if (iteration !== 0 || (err as Error).name !== "TimeoutError" || params.thinking || params.files) throw err;
+      model = GEMINI_BACKUP_MODEL;
+      try {
+        res = await send();
+      } catch (again) {
+        // Neither model is answering: don't keep people waiting on it.
+        hungAt = Date.now();
+        throw again;
+      }
+    }
+    hungAt = 0;
     if (res.status === 503) {
       // A turn can't change models once a tool call is under way, so later
       // rounds just try the same one again after a moment.
