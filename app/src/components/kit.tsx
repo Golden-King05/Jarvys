@@ -56,7 +56,7 @@ export function Chip({ label, on, onPress }: { label: string; on?: boolean; onPr
 
 export function Tick({ on, onPress, label }: { on: boolean; onPress: () => void; label: string }) {
   return (
-    <TouchableOpacity onPress={onPress} hitSlop={8} accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={label}>
+    <TouchableOpacity onPress={onPress} hitSlop={8} accessibilityRole="checkbox" aria-checked={on} accessibilityLabel={label}>
       <Ionicons name={on ? "checkmark-circle" : "ellipse-outline"} size={26} color={on ? "#27ae60" : "#bbb"} />
     </TouchableOpacity>
   );

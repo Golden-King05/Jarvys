@@ -75,7 +75,7 @@ export default function RomanoSettings() {
               disabled={busy}
               onPress={() => attempt(async () => setStatus(await api.romanoSettings(baseUrl, token!, { [c.key]: !status[c.key] })))}
               accessibilityRole="checkbox"
-              accessibilityState={{ checked: status[c.key] }}
+              aria-checked={status[c.key]}
               accessibilityLabel={c.label}
             >
               <Ionicons name={status[c.key] ? "checkbox" : "square-outline"} size={22} color="#000" />

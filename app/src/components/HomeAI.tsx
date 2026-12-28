@@ -16,7 +16,7 @@ const BRIDGE_FILE = "jarvys-bridge.mjs";
 function Step({ done, onToggle, children }: { done: boolean; onToggle: () => void; children: React.ReactNode }) {
   return (
     <View style={styles.step}>
-      <TouchableOpacity onPress={onToggle} hitSlop={8} accessibilityRole="checkbox" accessibilityState={{ checked: done }}>
+      <TouchableOpacity onPress={onToggle} hitSlop={8} accessibilityRole="checkbox" aria-checked={done}>
         <Ionicons name={done ? "checkbox" : "square-outline"} size={22} color={done ? "#27ae60" : "#999"} />
       </TouchableOpacity>
       <View style={[kit.grow, { gap: 6 }]}>{children}</View>
@@ -193,7 +193,7 @@ export default function HomeAI({ inUse, onUse }: { inUse: boolean; onUse: (use: 
             style={kit.row}
             onPress={() => attempt(async () => setStatus(await api.homeSettings(baseUrl, token!, { cloudFallback: !status.cloudFallback })))}
             accessibilityRole="checkbox"
-            accessibilityState={{ checked: status.cloudFallback }}
+            aria-checked={status.cloudFallback}
           >
             <Ionicons name={status.cloudFallback ? "checkbox" : "square-outline"} size={22} color="#000" />
             <Text style={[kit.text, kit.grow]}>If my computer is off, answer with Groq or Gemini instead</Text>

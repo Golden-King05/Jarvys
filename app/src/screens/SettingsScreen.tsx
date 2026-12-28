@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Platform, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 import { api, type Provider } from "../api";
 import { useAuth } from "../AuthContext";
 import ConfirmAction from "../components/ConfirmAction";
@@ -42,6 +43,8 @@ export default function SettingsScreen({ onChatCleared }: { onChatCleared: () =>
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [passwordChanged, setPasswordChanged] = useState(false);
   const [city, setCity] = useState("");
+  // Whether Bible questions are answered as Jehovah's Witnesses understand them.
+  const [witness, setWitness] = useState(false);
   const [dataNote, setDataNote] = useState("");
 
   async function download() {
@@ -77,10 +80,27 @@ export default function SettingsScreen({ onChatCleared }: { onChatCleared: () =>
         setInstructions(s.instructions);
         setPreferredProvider(s.preferredProvider);
         setCity(String(s.preferences.city ?? ""));
+        if (typeof s.preferences.jw === "boolean") setWitness(s.preferences.jw);
+        // Unset follows whether Index Romano is connected.
+        else void api.romanoStatus(baseUrl, token).then((r) => setWitness(r.connected)).catch(() => {});
       })
       .catch((e) => setError(e instanceof Error ? e.message : "Failed to load settings"))
       .finally(() => setLoading(false));
   }, [baseUrl, token]);
+
+  // Saved as soon as it's tapped, like the other switches.
+  async function toggleWitness() {
+    if (!token) return;
+    const next = !witness;
+    setWitness(next);
+    try {
+      const { preferences } = await api.getSettings(baseUrl, token);
+      await api.updateSettings(baseUrl, token, { preferences: { ...preferences, jw: next } });
+    } catch (e) {
+      setWitness(!next);
+      setError(e instanceof Error ? e.message : "Failed to save settings");
+    }
+  }
 
   async function save() {
     if (!token) return;
@@ -132,6 +152,11 @@ export default function SettingsScreen({ onChatCleared }: { onChatCleared: () =>
         <Field value={instructions} onChangeText={setInstructions} multiline placeholder="e.g. Be brief. Call me by my first name." accessibilityLabel="Instructions" />
         <Text style={styles.label}>Town for weather</Text>
         <Field value={city} onChangeText={setCity} placeholder="Town, State" accessibilityLabel="Town for weather" />
+
+        <TouchableOpacity style={[kit.row, { marginTop: 8 }]} onPress={toggleWitness} accessibilityRole="checkbox" aria-checked={witness} accessibilityLabel="Answer as one of Jehovah's Witnesses">
+          <Ionicons name={witness ? "checkbox" : "square-outline"} size={22} color="#000" />
+          <Text style={[kit.text, kit.grow]}>I’m one of Jehovah’s Witnesses: answer Bible questions that way</Text>
+        </TouchableOpacity>
 
         <Text style={styles.label}>Which AI answers</Text>
         <Chips

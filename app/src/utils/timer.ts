@@ -44,12 +44,15 @@ function arm(ms: number) {
 }
 
 export const timer = {
-  start(ms: number, label = "") {
-    // Sound has to be unlocked by a tap, and this is one.
+  // Browsers only allow sound that a tap started, so this is called from one.
+  unlock() {
     if (Platform.OS === "web" && typeof window !== "undefined" && "AudioContext" in window) {
       audio ??= new AudioContext();
       void audio.resume();
     }
+  },
+  start(ms: number, label = "") {
+    timer.unlock();
     countdown = { endsAt: Date.now() + ms, left: null, label, rang: false };
     arm(ms);
     tell();

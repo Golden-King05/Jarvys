@@ -5,6 +5,8 @@ import { plainConversion } from "../fileChat.js";
 import { localNow } from "../life/dates.js";
 import { aboutUser, plainCommand } from "../life/chat.js";
 import { romanoCommand } from "../romano/features.js";
+import { permissions } from "../romano/link.js";
+import { instantAnswer } from "../instant.js";
 import { getFile, type FileMeta, type StoredFile } from "../fileStore.js";
 import { db, saveMapPointsFromSearch, type AssistantSettingsRow, type ChatMessageRow } from "../db.js";
 import { getAssistantReply, transcribeAudio, type MapData, type Provider } from "../llm.js";
@@ -233,12 +235,17 @@ assistantRouter.post("/chat", async (req: AuthedRequest, res) => {
       await saveChatMessage(req.userId!, "assistant", reply, result?.mapData, result?.toolsUsed, result?.toolsFailed, made);
     };
 
-    const city = String(JSON.parse(row!.preferences_json).city ?? "").slice(0, 100);
-    const life = { userId: req.userId!, now: localNow(parsed.data.now), city };
+    const preferences = JSON.parse(row!.preferences_json) as { city?: unknown; jw?: unknown };
+    const city = String(preferences.city ?? "").slice(0, 100);
+    // Unless they've said either way, connecting Index Romano says it.
+    const witness = typeof preferences.jw === "boolean" ? preferences.jw : !!(await permissions(req.userId!));
+    const life = { userId: req.userId!, now: localNow(parsed.data.now), city, witness };
 
     // Simple requests ("remind me to…", "make this a PDF") are done directly,
     // without using any AI allowance.
-    const command = ids.length ? null : ((await plainCommand(life, message)) ?? (await romanoCommand(req.userId!, life.now.slice(0, 10), message)));
+    let command = ids.length ? null : ((await plainCommand(life, message)) ?? (await romanoCommand(req.userId!, life.now.slice(0, 10), message)));
+    const instant = ids.length || command ? null : await instantAnswer(req.userId!, message, life.now);
+    command ??= instant?.reply ?? null;
     const plain = command ? { reply: command, outputs: [] } : await plainConversion(req.userId!, message, files);
     if (plain) {
       await save(plain.reply, undefined, plain.outputs);
@@ -254,6 +261,8 @@ assistantRouter.post("/chat", async (req: AuthedRequest, res) => {
         providerNote: null,
         mapData: null,
         layerCommand: null,
+        // A timer to start or a screen to open.
+        appCommand: instant?.app ?? null,
         toolsUsed: [],
         toolsFailed: [],
       });

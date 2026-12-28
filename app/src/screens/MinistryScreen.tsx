@@ -103,7 +103,7 @@ function Month() {
       <Problem text={months.error || goals.error} />
 
       <Card>
-        <TouchableOpacity style={kit.row} onPress={() => void change({ shared: !current?.shared })} accessibilityRole="checkbox" accessibilityState={{ checked: !!current?.shared }} accessibilityLabel="I shared in the ministry">
+        <TouchableOpacity style={kit.row} onPress={() => void change({ shared: !current?.shared })} accessibilityRole="checkbox" aria-checked={!!current?.shared} accessibilityLabel="I shared in the ministry">
           <Ionicons name={current?.shared ? "checkbox" : "square-outline"} size={26} color={current?.shared ? "#27ae60" : "#000"} />
           <Text style={[kit.strong, kit.grow]}>I shared in the ministry</Text>
         </TouchableOpacity>

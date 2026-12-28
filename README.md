@@ -202,6 +202,19 @@ shrinker, calculator, unit and money conversion, timer and stopwatch, date
 math, QR codes, a password maker and a word counter. Apart from the converter
 and money rates, they run entirely on your device.
 
+## More things to say in chat
+
+These are answered on the spot, without any AI: “set a timer for 10 minutes for
+the rice”, “stop the timer”, “what is 18% of 45.50”, “20% tip on $45”, “convert 5
+miles to km”, “how many days until March 3”, “open my planner”.
+
+With the AI: paste a link and ask about it (the page is read by the AI with no
+tools switched on, so nothing written on it can make Jarvys do anything), or ask
+“what did I tell you about … last week?” to search older messages.
+
+**Settings** has a switch for answering Bible questions as Jehovah’s Witnesses
+understand them. Until you set it, it follows whether Index Romano is connected.
+
 ## Using your own AI
 
 Jarvys can answer chat with an AI running on your own computer (Ollama, LM

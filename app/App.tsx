@@ -11,7 +11,7 @@ import {
 import { AuthProvider, useAuth } from "./src/AuthContext";
 import { fonts } from "./src/theme";
 import MainMenu from "./src/components/MainMenu";
-import type { LayerCommand, MapData } from "./src/api";
+import type { AppCommand, LayerCommand, MapData } from "./src/api";
 import type { BaseLayerKind } from "./src/utils/baseLayer";
 import LoginScreen from "./src/screens/LoginScreen";
 import GenealogyScreen from "./src/screens/GenealogyScreen";
@@ -23,6 +23,7 @@ import SettingsScreen from "./src/screens/SettingsScreen";
 import ToolsScreen, { type ToolKey } from "./src/screens/ToolsScreen";
 import TimerBanner from "./src/components/TimerBanner";
 import { hasReturn } from "./src/utils/romanoReturn";
+import { timer } from "./src/utils/timer";
 import TodayScreen from "./src/screens/TodayScreen";
 import PlannerScreen from "./src/screens/PlannerScreen";
 import NotesScreen from "./src/screens/NotesScreen";
@@ -63,6 +64,16 @@ function AuthedApp() {
     else if (cmd.layer === "pins") setShowPins(cmd.enabled);
     else if (cmd.layer === "flights") setShowFlights(cmd.enabled);
     else if (cmd.layer === "wikipedia") setShowWikipedia(cmd.enabled);
+  }
+
+  // Things the chat asks the app to do.
+  function handleAppCommand(cmd: AppCommand) {
+    if (cmd.type === "timer") return timer.start(cmd.ms, cmd.label);
+    if (cmd.type === "stopTimer") return timer.clear();
+    if (cmd.screen === "genealogy") setTreeOpened(true);
+    if (cmd.screen === "tools") setTool(null);
+    // Long enough to read what was said before the screen changes.
+    setTimeout(() => setTab(cmd.screen as Tab), 700);
   }
 
   return (
@@ -111,6 +122,7 @@ function AuthedApp() {
             onMapData={setMapData}
             verifySignal={verifySignal}
             onLayerCommand={handleLayerCommand}
+            onAppCommand={handleAppCommand}
           />
         </View>
         {tab === "map" ? (

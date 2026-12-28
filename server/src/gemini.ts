@@ -1012,7 +1012,16 @@ export async function getGeminiReply(params: {
   const calledTools = new Set<string>();
   const toolsUsed = new Set<string>();
   const toolsFailed = new Set<string>();
-  const forceForecastTool = !params.familyFocus && !params.personal && looksLikeForecastRequest(params.message);
+  const forceForecastTool = !params.familyFocus && !params.personal && params.wanted.has("get_weather_forecast") && looksLikeForecastRequest(params.message);
+
+  const declarations = [
+    ...SEARCH_WIKIPEDIA_TOOL.functionDeclarations.filter((f) =>
+      params.familyFocus ? f.name === "search_wikipedia" || f.name === "search_web" : params.wanted.has(f.name)
+    ),
+    ...(params.familyTree ? FAMILY_TREE_TOOLS : []),
+    ...(params.files ? [params.files.declaration] : []),
+    ...(params.personal?.tools.map((t) => t.declaration) ?? []),
+  ];
 
   let model = GEMINI_MODEL;
   for (let iteration = 0; iteration < MAX_TOOL_ITERATIONS + (params.familyFocus ? 3 : 0); iteration++) {
@@ -1024,18 +1033,8 @@ export async function getGeminiReply(params: {
       body: JSON.stringify({
         contents,
         systemInstruction: { parts: [{ text: params.systemPrompt }] },
-        tools: [
-          {
-            functionDeclarations: [
-              ...SEARCH_WIKIPEDIA_TOOL.functionDeclarations.filter((f) =>
-                params.familyFocus ? f.name === "search_wikipedia" || f.name === "search_web" : params.wanted.has(f.name)
-              ),
-              ...(params.familyTree ? FAMILY_TREE_TOOLS : []),
-              ...(params.files ? [params.files.declaration] : []),
-              ...(params.personal?.tools.map((t) => t.declaration) ?? []),
-            ],
-          },
-        ],
+        // Left out altogether when there are none: an empty list is refused.
+        ...(declarations.length ? { tools: [{ functionDeclarations: declarations }] } : {}),
         ...(iteration === 0 && forceForecastTool
           ? { toolConfig: { functionCallingConfig: { mode: "ANY", allowedFunctionNames: ["get_weather_forecast"] } } }
           : iteration === 0 && params.familyFocus

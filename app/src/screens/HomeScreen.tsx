@@ -19,7 +19,7 @@ import {
   useAudioRecorderState,
 } from "expo-audio";
 import { Ionicons } from "@expo/vector-icons";
-import { api, type ChatFile, type LayerCommand, type MapData, type Provider } from "../api";
+import { api, type AppCommand, type ChatFile, type LayerCommand, type MapData, type Provider } from "../api";
 import { useAuth } from "../AuthContext";
 import { readRecordingAsBase64, speak, stopSpeaking } from "../voice";
 import { fonts } from "../theme";
@@ -31,6 +31,7 @@ import MessageActions from "../components/MessageActions";
 import { Chip } from "../components/kit";
 import { Button } from "../components/ui";
 import { useItems, type Task } from "../utils/useLife";
+import { timer } from "../utils/timer";
 import { today } from "../utils/when";
 import { pickFiles, sizeLabel, type PickedFile } from "../utils/files";
 
@@ -92,12 +93,20 @@ function renderFormattedText(text: string) {
   });
 }
 
+// One tap to have the last answer put differently.
+const FOLLOW_UPS = [
+  { label: "Shorter", send: "Say that again, shorter." },
+  { label: "Explain more", send: "Explain that in more detail." },
+  { label: "Simpler", send: "Explain that in simpler words." },
+];
+
 const SUGGESTIONS = [
   { label: "What’s my day look like?", send: true },
   { label: "Remind me to ", send: false },
   { label: "Add milk to my shopping list", send: false },
   { label: "I spent $", send: false },
   { label: "Note: ", send: false, name: "Take a note" },
+  { label: "Set a timer for ", send: false },
 ];
 
 interface HomeScreenProps {
@@ -106,9 +115,10 @@ interface HomeScreenProps {
   onMapData: (data: MapData) => void;
   verifySignal?: number;
   onLayerCommand?: (cmd: LayerCommand) => void;
+  onAppCommand: (cmd: AppCommand) => void;
 }
 
-export default function HomeScreen({ visible, onOpenToday, onMapData, verifySignal, onLayerCommand }: HomeScreenProps) {
+export default function HomeScreen({ visible, onOpenToday, onMapData, verifySignal, onLayerCommand, onAppCommand }: HomeScreenProps) {
   const { baseUrl, token, serverStatus } = useAuth();
   const tasks = useItems<Task>("task");
   const dueCount = tasks.items.filter((t) => !t.done && t.due && t.due.slice(0, 10) <= today()).length;
@@ -188,6 +198,7 @@ export default function HomeScreen({ visible, onOpenToday, onMapData, verifySign
     if (result.provider) setLastProvider(result.provider);
     if (result.mapData) onMapData(result.mapData);
     if (result.layerCommand) onLayerCommand?.(result.layerCommand);
+    if (result.appCommand) onAppCommand(result.appCommand);
 
     setMessages((prev) => [
       ...prev,
@@ -305,6 +316,8 @@ export default function HomeScreen({ visible, onOpenToday, onMapData, verifySign
   }
 
   async function send() {
+    // So a timer asked for in this message can sound.
+    timer.unlock();
     // One message at a time: a second send would land on the same spot.
     if ((!input.trim() && !attached.length) || thinking) return;
     const text = input.trim();
@@ -363,6 +376,10 @@ export default function HomeScreen({ visible, onOpenToday, onMapData, verifySign
     if (!muted) stopSpeaking();
     setMuted((m) => !m);
   }
+
+  // Only worth offering on an answer with something to it.
+  const latest = messages[messages.length - 1];
+  const followUps = latest?.from === "assistant" && latest.text.length > 160 && !latest.files?.length;
 
   const usagePercent = usage ? Math.min(100, (usage.promptTokens / usage.contextWindow) * 100) : 0;
   const barColor = usagePercent > 90 ? "#c0392b" : usagePercent > 70 ? "#e67e22" : "#27ae60";
@@ -536,6 +553,13 @@ export default function HomeScreen({ visible, onOpenToday, onMapData, verifySign
             ) : null}
           </View>
         ))}
+        {!thinking && followUps ? (
+          <View style={styles.followUps}>
+            {FOLLOW_UPS.map((f) => (
+              <Chip key={f.label} label={f.label} onPress={() => void sendMessage(f.send)} />
+            ))}
+          </View>
+        ) : null}
         {thinking ? (
           <View style={styles.thinkingIndicator}>
             <ActivityIndicator size="small" color="#888" />
@@ -666,6 +690,7 @@ const styles = StyleSheet.create({
   link: { color: "#3b8fd1", textDecorationLine: "underline" },
   dueStrip: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingVertical: 8, backgroundColor: "#eaf2f8" },
   dueText: { flex: 1, fontFamily: fonts.medium, fontSize: 13, color: "#1b4f72" },
+  followUps: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 8 },
   suggestions: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 8, marginTop: 16 },
   system: { alignSelf: "center", textAlign: "center", fontFamily: fonts.regular, marginBottom: 2, fontStyle: "italic", color: "#888", fontSize: 12 },
   thinkingIndicator: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 4, marginBottom: 8 },

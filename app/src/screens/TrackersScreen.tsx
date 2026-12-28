@@ -62,7 +62,7 @@ function Habits() {
                     style={styles.day}
                     onPress={() => void habits.update(h.id, { days: on ? h.days.filter((x) => x !== d) : [...h.days, d] })}
                     accessibilityRole="checkbox"
-                    accessibilityState={{ checked: on }}
+                    aria-checked={on}
                     accessibilityLabel={`${h.name}, ${whenLabel(d)}`}
                   >
                     <Text style={[ui.muted, d === day && styles.todayLabel]}>{fromDay(d).toLocaleDateString(undefined, { weekday: "narrow" })}</Text>

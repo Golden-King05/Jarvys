@@ -199,7 +199,7 @@ export function SplitTool() {
               setResult(null);
             }}
             accessibilityRole="checkbox"
-            accessibilityState={{ checked: turn }}
+            aria-checked={turn}
           >
             <Ionicons name={turn ? "checkbox" : "square-outline"} size={22} color="#000" />
             <Text style={kit.text}>Turn the pages a quarter turn to the right</Text>

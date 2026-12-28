@@ -33,6 +33,8 @@ export interface ThinkingRequest {
 
 export type Provider = "groq" | "gemini" | "local";
 
+export type AppCommand = { type: "timer"; ms: number; label: string } | { type: "stopTimer" } | { type: "open"; screen: string };
+
 export interface RomanoStatus {
   connected: boolean;
   // What chat's AI may read.
@@ -262,6 +264,8 @@ export interface ChatResponse {
   providerNote: string | null;
   mapData: MapData | null;
   layerCommand: LayerCommand | null;
+  // A timer to start or a screen to open.
+  appCommand?: AppCommand | null;
   toolsUsed: string[];
   // Tools that were called but came back empty-handed this turn — an
   // upstream API erroring, or a map lookup (find_saved_point/

@@ -13,6 +13,8 @@ export interface LifeContext {
   // The user's wall-clock time, "YYYY-MM-DDTHH:MM".
   now: string;
   city: string;
+  // The user is one of Jehovah's Witnesses and wants answers from that view.
+  witness?: boolean;
 }
 
 const LEAD = "^(?:(?:hey|ok|okay|jarvys|also|and)[,!]?\\s+)*(?:please\\s+|can you\\s+|could you\\s+)?";
@@ -265,6 +267,11 @@ export async function aboutUser(context: LifeContext): Promise<string> {
   const day = new Date(`${context.now}:00Z`).toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" });
   const lines = [`Where the user is, it is now ${day} ${context.now.replace("T", " ")}; use that for their own date and time without a tool.`];
   if (context.city) lines.push(`Their home town is ${context.city}.`);
+  if (context.witness) {
+    lines.push(
+      "The user is one of Jehovah's Witnesses. Answer questions about the Bible, beliefs and worship from the standpoint of Jehovah's Witnesses, using the New World Translation, and suggest jw.org or wol.jw.org for more. Never invent a quotation or a reference."
+    );
+  }
   const memories = await listItems(context.userId, "memory");
   if (memories.length) {
     let kept = "";
