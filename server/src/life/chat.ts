@@ -193,7 +193,12 @@ export function lifeTool(context: LifeContext) {
         case "add_task": {
           if (!text) return { error: "text is needed" };
           const when = typeof args.when === "string" ? readWhen(args.when, now) : null;
-          const task = await addItem(userId, "task", { title: text.slice(0, 200), list: await listName(userId, list), due: when?.due ?? null, repeat: when?.repeat ?? "" });
+          const fields = { title: text.slice(0, 200), list: await listName(userId, list), due: when?.due ?? null, repeat: when?.repeat ?? "" };
+          // A reply that has to be redone can ask for the same thing twice.
+          const same = (await listItems(userId, "task")).find(
+            (t) => !t.done && t.title.toLowerCase() === fields.title.toLowerCase() && t.list === fields.list && t.due === fields.due
+          );
+          const task = same ?? (await addItem(userId, "task", fields));
           return wrote({ saved: { title: task.title, list: task.list, due: task.due ? sayWhen(task.due, today) : null, repeat: task.repeat || undefined } });
         }
         case "finish_task": {
@@ -206,7 +211,7 @@ export function lifeTool(context: LifeContext) {
           return (await removeItem(userId, id)) ? wrote({ removed: true }) : { error: "Nothing with that id." };
         case "add_note":
           if (!text) return { error: "text is needed" };
-          await addItem(userId, "note", { body: text.slice(0, 20_000) });
+          if (!(await listItems(userId, "note")).some((n) => n.body === text.slice(0, 20_000))) await addItem(userId, "note", { body: text.slice(0, 20_000) });
           return wrote({ saved: true });
         case "list_notes": {
           const notes = await listItems(userId, "note");

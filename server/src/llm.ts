@@ -1384,7 +1384,7 @@ async function runGroqPath(params: {
   const forceForecastTool = !params.familyFocus && !params.personal && params.wanted.has("get_weather_forecast") && looksLikeForecastRequest(message);
 
   for (let iteration = 0; iteration < MAX_TOOL_ITERATIONS + (params.familyFocus ? 3 : 0); iteration++) {
-    const res = await fetch(GROQ_API_URL, {
+    const send = () => fetch(GROQ_API_URL, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -1418,6 +1418,15 @@ async function runGroqPath(params: {
         max_completion_tokens: 900,
       }),
     });
+    let res = await send();
+    // Out of room for a few seconds only: waiting is quicker than the backup
+    // model, and doesn't repeat anything already done this turn.
+    for (let waits = 0; res.status === 429 && waits < 2; waits++) {
+      const after = readRetryAfter(res);
+      if (after === null || after > 10) break;
+      await new Promise((resolve) => setTimeout(resolve, (after + 0.5) * 1000));
+      res = await send();
+    }
 
     // 413 is Groq's status for "this request's tokens exceed the per-minute
     // cap" (its own error body even carries code: "rate_limit_exceeded") —
@@ -1991,6 +2000,7 @@ async function replyWithModels(params: {
     if (!(err instanceof GroqRateLimitError)) {
       throw err;
     }
+    const started = Date.now();
     // Groq is out of capacity for now (daily or per-minute) — Gemini picks
     // up this turn instead of failing the message outright. It gets the
     // same trimmed history, so the conversation continues without a gap.
@@ -2022,6 +2032,16 @@ async function replyWithModels(params: {
       // the mirrored catch above. Thrown (rather than returned as a normal
       // 200 reply) so the client's retry-button logic actually fires.
       console.error("Gemini backup also failed after Groq:", geminiErr);
+      // Groq may well have room again by the time Gemini has given up.
+      const wait = err.retryAfterSeconds === null ? null : Math.max(0, started + err.retryAfterSeconds * 1000 - Date.now());
+      if (wait !== null && wait <= 20_000) {
+        await new Promise((resolve) => setTimeout(resolve, wait + 500));
+        try {
+          return await runGroqPath({ apiKey: groqKey, userId: params.userId, systemPrompt, message: params.message, history, droppedMessages, offerThinkingTool: false, familyTree, familyFocus, personal, wanted });
+        } catch (again) {
+          console.error("Groq failed again after waiting:", again);
+        }
+      }
       throw new Error(
         `Groq's limit was reached${retrySuffix}, and Gemini — its backup — is also temporarily unavailable right now. Please try again in a moment. (${shortError(geminiErr)})`
       );
