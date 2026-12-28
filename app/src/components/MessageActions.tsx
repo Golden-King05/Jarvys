@@ -31,5 +31,5 @@ export default function MessageActions({ text }: { text: string }) {
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: "row", alignItems: "center", gap: 18, marginTop: -2, marginBottom: 12 },
+  row: { flexDirection: "row", alignItems: "center", gap: 18, marginTop: 4, marginLeft: 6 },
 });

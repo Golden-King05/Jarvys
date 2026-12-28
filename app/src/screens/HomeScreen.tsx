@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Button,
   Linking,
   Modal,
   Platform,
@@ -30,6 +29,7 @@ import ApiUsedBadge from "../components/ApiUsedBadge";
 import FileChip from "../components/FileChip";
 import MessageActions from "../components/MessageActions";
 import { Chip } from "../components/kit";
+import { Button } from "../components/ui";
 import { useItems, type Task } from "../utils/useLife";
 import { today } from "../utils/when";
 import { pickFiles, sizeLabel, type PickedFile } from "../utils/files";
@@ -484,7 +484,7 @@ export default function HomeScreen({ visible, onOpenToday, onMapData, verifySign
         </TouchableOpacity>
       ) : null}
 
-      <ScrollView ref={scrollViewRef} style={styles.messages} contentContainerStyle={{ padding: 16 }}>
+      <ScrollView ref={scrollViewRef} style={styles.messages} contentContainerStyle={styles.messagesContent}>
         {messages.length === 0 ? (
           <>
             <Text style={styles.placeholder}>Say something to your assistant.</Text>
@@ -504,11 +504,16 @@ export default function HomeScreen({ visible, onOpenToday, onMapData, verifySign
           </>
         ) : null}
         {messages.map((m, i) => (
-          <View key={i}>
-            <Text style={m.from === "you" ? styles.you : m.from === "system" ? styles.system : styles.assistant}>
-              {m.from === "you" ? "You: " : ""}
-              {renderFormattedText(m.text)}
-            </Text>
+          <View key={i} style={m.from === "you" ? styles.mine : styles.theirs}>
+            {m.from === "system" ? (
+              <Text style={styles.system}>{renderFormattedText(m.text)}</Text>
+            ) : m.text ? (
+              <View style={[styles.bubble, m.from === "you" ? styles.bubbleMine : styles.bubbleTheirs]}>
+                <Text selectable style={m.from === "you" ? styles.you : styles.assistant}>
+                  {renderFormattedText(m.text)}
+                </Text>
+              </View>
+            ) : null}
             {m.files?.map((f) => <FileChip key={f.id} file={f} />)}
             {m.picked?.map((f, n) => (
               <Text key={n} style={styles.system}>
@@ -521,7 +526,9 @@ export default function HomeScreen({ visible, onOpenToday, onMapData, verifySign
               </TouchableOpacity>
             ) : null}
             {m.mapData ? (
-              <InlineMapCard mapData={m.mapData} onVerifyMap={() => sendMessage("Verify the map")} />
+              <View style={styles.wide}>
+                <InlineMapCard mapData={m.mapData} onVerifyMap={() => sendMessage("Verify the map")} />
+              </View>
             ) : null}
             {m.from === "assistant" ? <MessageActions text={m.text} /> : null}
             {m.from === "assistant" && (m.toolsUsed?.length || m.toolsFailed?.length) ? (
@@ -535,7 +542,7 @@ export default function HomeScreen({ visible, onOpenToday, onMapData, verifySign
             <Text style={styles.thinkingIndicatorText}>Thinking…</Text>
           </View>
         ) : null}
-        {busy ? <Text style={styles.placeholder}>Listening...</Text> : null}
+        {busy ? <Text style={styles.system}>Listening…</Text> : null}
       </ScrollView>
 
       {pendingThinking ? (
@@ -546,8 +553,8 @@ export default function HomeScreen({ visible, onOpenToday, onMapData, verifySign
             <ActivityIndicator style={styles.spacing} />
           ) : (
             <View style={styles.thinkingButtons}>
-              <Button title="Yes, think it through" onPress={() => resolveThinking("default")} />
-              <Button title="No, quick answer" onPress={() => resolveThinking("none")} />
+              <Button label="Yes, think it through" onPress={() => resolveThinking("default")} />
+              <Button quiet label="No, quick answer" onPress={() => resolveThinking("none")} />
             </View>
           )}
         </View>
@@ -567,14 +574,15 @@ export default function HomeScreen({ visible, onOpenToday, onMapData, verifySign
         </View>
       ) : null}
 
-      <View style={styles.voiceRow}>
-        <Button
-          title={recorderState.isRecording ? "Stop" : "Talk"}
-          color={recorderState.isRecording ? "#c0392b" : undefined}
-          onPress={toggleRecording}
-          disabled={busy}
-        />
-        <Button title={muted ? "Unmute replies" : "Mute replies"} onPress={toggleMuted} />
+      <View style={styles.toolbar}>
+        <TouchableOpacity style={styles.tool} onPress={toggleMuted} hitSlop={8} accessibilityRole="button" accessibilityLabel={muted ? "Unmute replies" : "Mute replies"}>
+          <Ionicons name={muted ? "volume-mute-outline" : "volume-high-outline"} size={16} color="#666" />
+          <Text style={styles.toolText}>{muted ? "Replies are silent" : "Replies read aloud"}</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.tool} onPress={() => setShowStats(true)} hitSlop={8} accessibilityRole="button" accessibilityLabel="Usage">
+          <Ionicons name="stats-chart-outline" size={14} color="#666" />
+          <Text style={styles.toolText}>Usage</Text>
+        </TouchableOpacity>
       </View>
 
       {attached.length ? (
@@ -605,7 +613,7 @@ export default function HomeScreen({ visible, onOpenToday, onMapData, verifySign
       ) : null}
 
       <View style={styles.inputRow}>
-        <TouchableOpacity style={styles.statsButton} onPress={attach} accessibilityLabel="Attach a file or picture">
+        <TouchableOpacity style={styles.round} onPress={attach} accessibilityRole="button" accessibilityLabel="Attach a file or picture">
           <Ionicons name="attach" size={22} color="#333" />
         </TouchableOpacity>
         <TextInput
@@ -613,13 +621,28 @@ export default function HomeScreen({ visible, onOpenToday, onMapData, verifySign
           style={styles.input}
           value={input}
           onChangeText={setInput}
-          placeholder={attached.length ? "What should I do with it?" : "Or type a message"}
+          placeholder={attached.length ? "What should I do with it?" : recorderState.isRecording ? "Listening… tap stop when done" : "Or type a message"}
+          placeholderTextColor="#999"
           onSubmitEditing={send}
+          blurOnSubmit={false}
         />
-        <TouchableOpacity style={styles.statsButton} onPress={() => setShowStats(true)}>
-          <Text style={styles.statsButtonText}>📊</Text>
+        <TouchableOpacity
+          style={[styles.round, recorderState.isRecording && styles.recording]}
+          onPress={toggleRecording}
+          disabled={busy}
+          accessibilityRole="button"
+          accessibilityLabel={recorderState.isRecording ? "Stop" : "Talk"}
+        >
+          <Ionicons name={recorderState.isRecording ? "stop" : "mic-outline"} size={22} color={recorderState.isRecording ? "#fff" : "#333"} />
         </TouchableOpacity>
-        <Button title="Send" onPress={send} />
+        <TouchableOpacity
+          style={[styles.round, styles.send, ((!input.trim() && !attached.length) || thinking) && styles.dim]}
+          onPress={send}
+          accessibilityRole="button"
+          accessibilityLabel="Send"
+        >
+          <Ionicons name="arrow-up" size={22} color="#fff" />
+        </TouchableOpacity>
       </View>
     </View>
   );
@@ -629,19 +652,26 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   center: { flex: 1, justifyContent: "center", alignItems: "center" },
   messages: { flex: 1 },
+  messagesContent: { padding: 16, width: "100%", maxWidth: 760, alignSelf: "center" },
   placeholder: { fontFamily: fonts.regular, color: "#888", textAlign: "center", marginTop: 40 },
-  you: { fontFamily: fonts.semiBold, marginBottom: 8 },
-  assistant: { fontFamily: fonts.regular, marginBottom: 8 },
+  mine: { alignItems: "flex-end", marginBottom: 10 },
+  theirs: { alignItems: "flex-start", marginBottom: 10 },
+  wide: { alignSelf: "stretch" },
+  bubble: { maxWidth: "88%", borderRadius: 18, paddingHorizontal: 14, paddingVertical: 9 },
+  bubbleMine: { backgroundColor: "#111", borderBottomRightRadius: 4 },
+  bubbleTheirs: { backgroundColor: "#f2f2f4", borderBottomLeftRadius: 4 },
+  you: { fontFamily: fonts.regular, fontSize: 15, lineHeight: 21, color: "#fff" },
+  assistant: { fontFamily: fonts.regular, fontSize: 15, lineHeight: 22, color: "#111" },
   bold: { fontFamily: fonts.semiBold },
-  link: { color: "#2471a3", textDecorationLine: "underline" },
+  link: { color: "#3b8fd1", textDecorationLine: "underline" },
   dueStrip: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingVertical: 8, backgroundColor: "#eaf2f8" },
   dueText: { flex: 1, fontFamily: fonts.medium, fontSize: 13, color: "#1b4f72" },
   suggestions: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 8, marginTop: 16 },
-  system: { fontFamily: fonts.regular, marginBottom: 8, fontStyle: "italic", color: "#888", fontSize: 12 },
+  system: { alignSelf: "center", textAlign: "center", fontFamily: fonts.regular, marginBottom: 2, fontStyle: "italic", color: "#888", fontSize: 12 },
   thinkingIndicator: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 4, marginBottom: 8 },
   thinkingIndicatorText: { fontFamily: fonts.regular, color: "#888", fontSize: 13 },
   error: { fontFamily: fonts.regular, color: "#c0392b", paddingHorizontal: 16 },
-  retryButton: { alignSelf: "flex-start", marginTop: -4, marginBottom: 8 },
+  retryButton: { marginTop: 4 },
   retryButtonText: { fontFamily: fonts.medium, fontSize: 12, color: "#2980b9" },
   wakingBanner: {
     flexDirection: "row",
@@ -684,15 +714,13 @@ const styles = StyleSheet.create({
   legendRow: { flexDirection: "row", alignItems: "center", marginTop: 8 },
   legendDot: { width: 10, height: 10, borderRadius: 5, marginRight: 8 },
   legendText: { fontFamily: fonts.medium, fontSize: 12, color: "#444", flexShrink: 1 },
-  statsButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: "#f0f0f0",
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  statsButtonText: { fontSize: 18 },
+  toolbar: { flexDirection: "row", justifyContent: "space-between", paddingHorizontal: 16, paddingTop: 8, width: "100%", maxWidth: 760, alignSelf: "center", borderTopWidth: 1, borderTopColor: "#eee" },
+  tool: { flexDirection: "row", alignItems: "center", gap: 5 },
+  toolText: { fontFamily: fonts.medium, fontSize: 12, color: "#666" },
+  round: { width: 42, height: 42, borderRadius: 21, backgroundColor: "#f0f0f0", justifyContent: "center", alignItems: "center" },
+  recording: { backgroundColor: "#c0392b" },
+  send: { backgroundColor: "#000" },
+  dim: { opacity: 0.35 },
   lowBalanceBanner: {
     flexDirection: "row",
     alignItems: "center",
@@ -718,21 +746,16 @@ const styles = StyleSheet.create({
   thinkingText: { fontFamily: fonts.medium, fontSize: 13, color: "#6b5a17" },
   thinkingSubtext: { fontFamily: fonts.regular, fontSize: 12, color: "#8a6d1d", marginTop: 4, marginBottom: 10 },
   thinkingButtons: { flexDirection: "row", gap: 12 },
-  voiceRow: {
-    flexDirection: "row",
-    justifyContent: "center",
-    gap: 12,
-    paddingTop: 12,
-    paddingBottom: 4,
-    borderTopWidth: 1,
-    borderTopColor: "#eee",
-  },
   inputRow: {
     flexDirection: "row",
     padding: 12,
+    paddingTop: 8,
     gap: 8,
+    width: "100%",
+    maxWidth: 760,
+    alignSelf: "center",
   },
-  attachedRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingHorizontal: 12, paddingTop: 4 },
+  attachedRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingHorizontal: 12, paddingTop: 6, width: "100%", maxWidth: 760, alignSelf: "center" },
   attached: {
     flexDirection: "row",
     alignItems: "center",
@@ -750,10 +773,12 @@ const styles = StyleSheet.create({
     minWidth: 0,
     flex: 1,
     borderWidth: 1,
-    borderColor: "#ccc",
-    borderRadius: 8,
-    paddingHorizontal: 12,
+    borderColor: "#ddd",
+    borderRadius: 21,
+    paddingHorizontal: 16,
     paddingVertical: 8,
+    // Below 16px iOS Safari zooms the page on focus.
+    fontSize: 16,
   },
   spacing: { marginTop: 4 },
 });

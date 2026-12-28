@@ -1,12 +1,6 @@
 import React, { useState } from "react";
-import {
-  ActivityIndicator,
-  Button,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
+import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { Field, ui } from "../components/ui";
 import { useAuth } from "../AuthContext";
 import { fonts } from "../theme";
 
@@ -39,24 +33,18 @@ export default function LoginScreen() {
       <Text style={styles.subtitle}>Sign in to sync your assistant everywhere</Text>
 
       <Text style={styles.label}>Email</Text>
-      <TextInput
-        style={styles.input}
+      <Field
         value={email}
         onChangeText={setEmail}
         placeholder="you@example.com"
         autoCapitalize="none"
         autoCorrect={false}
+        autoComplete="email"
         keyboardType="email-address"
       />
 
       <Text style={styles.label}>Password</Text>
-      <TextInput
-        style={styles.input}
-        value={password}
-        onChangeText={setPassword}
-        placeholder="At least 8 characters"
-        secureTextEntry
-      />
+      <Field value={password} onChangeText={setPassword} placeholder="At least 8 characters" secureTextEntry autoComplete="current-password" onSubmitEditing={() => handle("login")} />
 
       {error ? <Text style={styles.error}>{error}</Text> : null}
 
@@ -64,9 +52,12 @@ export default function LoginScreen() {
         <ActivityIndicator style={styles.spacing} />
       ) : (
         <View style={styles.spacing}>
-          <Button title="Log in" onPress={() => handle("login")} />
-          <View style={{ height: 8 }} />
-          <Button title="Create account" onPress={() => handle("register")} />
+          <TouchableOpacity style={styles.primary} onPress={() => handle("login")} accessibilityRole="button">
+            <Text style={styles.primaryText}>Log in</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.secondary} onPress={() => handle("register")} accessibilityRole="button">
+            <Text style={ui.link}>Create account</Text>
+          </TouchableOpacity>
         </View>
       )}
     </View>
@@ -78,14 +69,9 @@ const styles = StyleSheet.create({
   title: { fontFamily: fonts.bold, fontSize: 32, textAlign: "center" },
   subtitle: { fontFamily: fonts.regular, fontSize: 14, color: "#666", textAlign: "center", marginBottom: 24 },
   label: { fontFamily: fonts.medium, fontSize: 13, color: "#444", marginTop: 12, marginBottom: 4 },
-  input: {
-    fontFamily: fonts.regular,
-    borderWidth: 1,
-    borderColor: "#ccc",
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-  },
   error: { fontFamily: fonts.regular, color: "#c0392b", marginTop: 12 },
   spacing: { marginTop: 20 },
+  primary: { backgroundColor: "#000", borderRadius: 10, paddingVertical: 12, alignItems: "center" },
+  primaryText: { fontFamily: fonts.semiBold, color: "#fff", fontSize: 15 },
+  secondary: { alignItems: "center", paddingVertical: 12 },
 });
