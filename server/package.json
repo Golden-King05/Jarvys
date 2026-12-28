@@ -13,6 +13,7 @@
     "@libsql/client": "^0.14.0",
     "@napi-rs/canvas": "^1.2.1",
     "bcryptjs": "^2.4.3",
+    "chrono-node": "^2.10.3",
     "cors": "^2.8.5",
     "dejavu-fonts-ttf": "^2.37.3",
     "docx": "^9.21.0",

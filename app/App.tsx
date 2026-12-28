@@ -21,11 +21,18 @@ import JlosmeScreen from "./src/screens/JlosmeScreen";
 import MapScreen from "./src/screens/MapScreen";
 import SettingsScreen from "./src/screens/SettingsScreen";
 import ToolsScreen from "./src/screens/ToolsScreen";
+import TodayScreen from "./src/screens/TodayScreen";
+import PlannerScreen from "./src/screens/PlannerScreen";
+import NotesScreen from "./src/screens/NotesScreen";
+import ReadingScreen from "./src/screens/ReadingScreen";
+import TrackersScreen from "./src/screens/TrackersScreen";
 
-type Tab = "chat" | "map" | "editor" | "genealogy" | "inventory" | "tools" | "settings";
+type Tab = "chat" | "map" | "editor" | "genealogy" | "today" | "planner" | "notes" | "reading" | "trackers" | "inventory" | "tools" | "settings";
 
 function AuthedApp() {
   const [tab, setTab] = useState<Tab>("chat");
+  // Changing this starts the chat screen afresh, after its history is cleared.
+  const [chatVersion, setChatVersion] = useState(0);
   // Mounted on first visit and then kept, so the chart keeps your place.
   const [treeOpened, setTreeOpened] = useState(false);
   const [mapData, setMapData] = useState<MapData | null>(null);
@@ -78,7 +85,14 @@ function AuthedApp() {
       </View>
       <View style={styles.flex}>
         <View style={[styles.flex, tab !== "chat" && styles.hidden]}>
-          <HomeScreen onMapData={setMapData} verifySignal={verifySignal} onLayerCommand={handleLayerCommand} />
+          <HomeScreen
+            key={chatVersion}
+            visible={tab === "chat"}
+            onOpenToday={() => setTab("today")}
+            onMapData={setMapData}
+            verifySignal={verifySignal}
+            onLayerCommand={handleLayerCommand}
+          />
         </View>
         {tab === "map" ? (
           <MapScreen
@@ -117,7 +131,12 @@ function AuthedApp() {
         ) : null}
         {tab === "inventory" ? <InventoryScreen /> : null}
         {tab === "tools" ? <ToolsScreen /> : null}
-        {tab === "settings" ? <SettingsScreen /> : null}
+        {tab === "settings" ? <SettingsScreen onChatCleared={() => setChatVersion((n) => n + 1)} /> : null}
+        {tab === "today" ? <TodayScreen onOpen={setTab} /> : null}
+        {tab === "planner" ? <PlannerScreen /> : null}
+        {tab === "notes" ? <NotesScreen /> : null}
+        {tab === "reading" ? <ReadingScreen /> : null}
+        {tab === "trackers" ? <TrackersScreen /> : null}
       </View>
     </View>
   );

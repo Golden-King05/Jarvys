@@ -969,6 +969,8 @@ export async function getGeminiReply(params: {
   familyFocus: boolean;
   // Files to read with this message, and the tool that converts them.
   files?: { parts: GeminiPart[]; declaration: object; convert: (args: Record<string, unknown>) => Promise<object> };
+  // The reminders-and-notes tool, when the message calls for it.
+  life?: { declaration: object; run: (args: Record<string, unknown>) => Promise<object> };
 }): Promise<ChatResult> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
@@ -1007,7 +1009,7 @@ export async function getGeminiReply(params: {
   const calledTools = new Set<string>();
   const toolsUsed = new Set<string>();
   const toolsFailed = new Set<string>();
-  const forceForecastTool = !params.familyFocus && looksLikeForecastRequest(params.message);
+  const forceForecastTool = !params.familyFocus && !params.life && looksLikeForecastRequest(params.message);
 
   let model = GEMINI_MODEL;
   for (let iteration = 0; iteration < MAX_TOOL_ITERATIONS + (params.familyFocus ? 3 : 0); iteration++) {
@@ -1027,6 +1029,7 @@ export async function getGeminiReply(params: {
               ),
               ...(params.familyTree ? FAMILY_TREE_TOOLS : []),
               ...(params.files ? [params.files.declaration] : []),
+              ...(params.life ? [params.life.declaration] : []),
             ],
           },
         ],
@@ -1103,7 +1106,9 @@ export async function getGeminiReply(params: {
       const { result, mapData: toolMapData, layerCommand: toolLayerCommand } =
         call.name === "convert_file" && params.files
           ? { result: await params.files.convert(call.args ?? {}), mapData: null, layerCommand: undefined }
-          : await executeTool(call, params.userId, calledTools);
+          : call.name === "my_stuff" && params.life
+            ? { result: await params.life.run(call.args ?? {}), mapData: null, layerCommand: undefined }
+            : await executeTool(call, params.userId, calledTools);
       calledTools.add(call.name);
       if (didToolCallFail(call.name, result)) {
         toolsFailed.add(call.name);

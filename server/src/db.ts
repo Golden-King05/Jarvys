@@ -115,6 +115,18 @@ await db.executeMultiple(`
 
   CREATE INDEX IF NOT EXISTS idx_osm_editor_elements_user ON osm_editor_elements(user_id);
 
+  -- Reminders, lists, notes, memories, habits, spending and reading progress.
+  -- One table: each kind's shape is checked by the server (life/store.ts).
+  CREATE TABLE IF NOT EXISTS life_items (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    data_json TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_life_items_user ON life_items(user_id, kind);
+
   -- Barcode inventory: a user's own physical-item catalog, sorted into
   -- categories, each item wearing a locally-generated barcode (never a real
   -- retail one) that scanning looks up to flip checked_out on and off — the

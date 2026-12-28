@@ -9,6 +9,7 @@ import { genealogyRouter } from "./routes/genealogy.js";
 import { geocodeRouter } from "./routes/geocode.js";
 import { inventoryRouter } from "./routes/inventory.js";
 import { lidarTilesRouter } from "./routes/lidarTiles.js";
+import { lifeRouter } from "./routes/life.js";
 import { osmRouter } from "./routes/osm.js";
 import { osmEditorRouter } from "./routes/osmEditor.js";
 import { pointsRouter } from "./routes/points.js";
@@ -33,6 +34,7 @@ app.use("/osm-editor", osmEditorRouter);
 app.use("/geocode", geocodeRouter);
 app.use("/lidar-tiles", lidarTilesRouter);
 app.use("/inventory", inventoryRouter);
+app.use("/life", lifeRouter);
 app.use("/genealogy", genealogyRouter);
 
 // Last-resort net: any route error that reaches here (typically forwarded by

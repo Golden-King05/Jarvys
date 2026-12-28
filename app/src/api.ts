@@ -1,5 +1,11 @@
 import { Platform } from "react-native";
+import { localNow } from "./utils/when";
 export class ApiError extends Error {}
+
+export interface Forecast {
+  location: string;
+  days: { date: string; highF: number; lowF: number; condition: string; icon: string; precipitationChance: number }[];
+}
 
 export interface AssistantSettings {
   assistantName: string;
@@ -523,7 +529,7 @@ export const api = {
     request<ChatResponse>(baseUrl, "/assistant/chat", {
       method: "POST",
       token,
-      body: { message, forceReasoningEffort, ...files },
+      body: { message, forceReasoningEffort, ...files, now: localNow() },
       // Reading or converting a file can take a while.
       timeoutMs: 180000,
     }),
@@ -575,6 +581,29 @@ export const api = {
     const bytes = new Uint8Array(await res.arrayBuffer());
     return { name: made, mime, size: bytes.length, bytes };
   },
+
+  clearMessages: (baseUrl: string, token: string) => request<void>(baseUrl, "/assistant/messages", { method: "DELETE", token }),
+
+  // Reminders, notes, habits and the rest (server: routes/life.ts).
+  lifeList: <T>(baseUrl: string, token: string, kind: string) => request<{ items: T[] }>(baseUrl, `/life/items/${kind}`, { token }),
+  lifeAdd: <T>(baseUrl: string, token: string, kind: string, data: object) =>
+    request<T>(baseUrl, `/life/items/${kind}`, { method: "POST", token, body: data }),
+  lifeUpdate: <T>(baseUrl: string, token: string, id: string, patch: object) =>
+    request<T>(baseUrl, `/life/item/${id}`, { method: "PATCH", token, body: patch }),
+  lifeRemove: (baseUrl: string, token: string, id: string) => request<void>(baseUrl, `/life/item/${id}`, { method: "DELETE", token }),
+  lifeQuick: <T>(baseUrl: string, token: string, text: string, now: string, list: string) =>
+    request<T>(baseUrl, "/life/quick", { method: "POST", token, body: { text, now, list } }),
+  lifeToggle: <T>(baseUrl: string, token: string, id: string, now: string) =>
+    request<T>(baseUrl, `/life/tasks/${id}/toggle`, { method: "POST", token, body: { now } }),
+  markChapters: <T>(baseUrl: string, token: string, book: number, chapters: number[], read: boolean) =>
+    request<T>(baseUrl, "/life/reading", { method: "POST", token, body: { book, chapters, read } }),
+  setBudget: (baseUrl: string, token: string, monthly: number) =>
+    request<{ monthly: number }>(baseUrl, "/life/budget", { method: "PUT", token, body: { monthly } }),
+  getWeather: (baseUrl: string, token: string, city: string) =>
+    request<Forecast>(baseUrl, `/life/weather?city=${encodeURIComponent(city)}`, { token }),
+  convertMoney: (baseUrl: string, token: string, amount: number, from: string, to: string) =>
+    request<{ result: number; rate: number; date: string }>(baseUrl, `/life/money?amount=${amount}&from=${from}&to=${to}`, { token }),
+  getBackup: (baseUrl: string, token: string) => request<object>(baseUrl, "/life/backup", { token }),
 
   getMessages: (baseUrl: string, token: string) =>
     request<{ messages: StoredMessage[] }>(baseUrl, "/assistant/messages", { token }),

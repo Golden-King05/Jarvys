@@ -1,12 +1,17 @@
 // The ☰ menu: the screens that don't need a tab of their own.
 import React, { useRef, useState } from "react";
-import { Modal, Pressable, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from "react-native";
+import { Modal, Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { fonts } from "../theme";
 
 const ITEMS = [
+  { key: "today", label: "Today", icon: "sunny-outline" },
+  { key: "planner", label: "Planner", icon: "checkbox-outline" },
+  { key: "notes", label: "Notes", icon: "document-text-outline" },
+  { key: "reading", label: "Bible reading", icon: "book-outline" },
+  { key: "trackers", label: "Trackers", icon: "stats-chart-outline" },
+  { key: "tools", label: "Tools", icon: "construct-outline", gap: true },
   { key: "inventory", label: "Scanner", icon: "barcode-outline" },
-  { key: "tools", label: "Tools", icon: "construct-outline" },
   { key: "settings", label: "Settings", icon: "settings-outline" },
 ] as const;
 
@@ -14,7 +19,7 @@ export type MenuKey = (typeof ITEMS)[number]["key"];
 
 export default function MainMenu({ current, onPick }: { current: string; onPick: (key: MenuKey) => void }) {
   const button = useRef<View>(null);
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const [at, setAt] = useState<{ top: number; right: number } | null>(null);
   const inMenu = ITEMS.some((i) => i.key === current);
 
@@ -33,11 +38,11 @@ export default function MainMenu({ current, onPick }: { current: string; onPick:
       {at ? (
         <Modal visible transparent animationType="fade" onRequestClose={() => setAt(null)}>
           <Pressable style={StyleSheet.absoluteFill} onPress={() => setAt(null)} accessibilityLabel="Close menu" />
-          <View style={[styles.menu, at]}>
+          <ScrollView style={[styles.menu, at, { maxHeight: height - at.top - 12 }]} contentContainerStyle={{ paddingVertical: 6 }}>
             {ITEMS.map((item) => (
               <TouchableOpacity
                 key={item.key}
-                style={[styles.item, current === item.key && styles.itemOn]}
+                style={[styles.item, "gap" in item && styles.gap, current === item.key && styles.itemOn]}
                 accessibilityRole="menuitem"
                 onPress={() => {
                   setAt(null);
@@ -48,7 +53,7 @@ export default function MainMenu({ current, onPick }: { current: string; onPick:
                 <Text style={current === item.key ? styles.labelOn : styles.label}>{item.label}</Text>
               </TouchableOpacity>
             ))}
-          </View>
+          </ScrollView>
         </Modal>
       ) : null}
     </>
@@ -63,7 +68,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderWidth: 1,
     borderColor: "#eee",
-    paddingVertical: 6,
+    flexGrow: 0,
     shadowColor: "#000",
     shadowOpacity: 0.15,
     shadowRadius: 14,
@@ -72,6 +77,7 @@ const styles = StyleSheet.create({
   },
   item: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 16, paddingVertical: 12 },
   itemOn: { backgroundColor: "#f2f2f2" },
+  gap: { borderTopWidth: 1, borderTopColor: "#eee" },
   label: { fontFamily: fonts.regular, fontSize: 16, color: "#000" },
   labelOn: { fontFamily: fonts.semiBold, fontSize: 16, color: "#000" },
 });

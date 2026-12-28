@@ -188,3 +188,12 @@ walk you through it.
 
 - No password reset, email verification, or refresh-token rotation yet.
 - No push notifications, background tasks, or offline queueing.
+
+## Everyday features
+
+The ☰ menu has Today, Planner (reminders and lists), Notes (and things to remember about you), Bible reading, Trackers (habits and spending), Tools, Scanner and Settings.
+
+In chat, these work without using any AI allowance: "remind me to … tomorrow at 3pm", "add … to my shopping list", "what's on my shopping list", "note: …", "remember that …", "I spent $12 on gas", "what's my day look like?".
+
+Jarvys can't send phone notifications. Use "Add to calendar" on a reminder to get an alert.
+

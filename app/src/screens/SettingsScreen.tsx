@@ -12,6 +12,9 @@ import {
 } from "react-native";
 import { api, type Provider } from "../api";
 import { useAuth } from "../AuthContext";
+import ConfirmAction from "../components/ConfirmAction";
+import { saveToDevice } from "../utils/files";
+import { today } from "../utils/when";
 import { fonts } from "../theme";
 
 // A site added to the iOS home screen runs full-screen with no address bar
@@ -29,7 +32,7 @@ function refreshApp() {
   window.location.replace(url.toString());
 }
 
-export default function SettingsScreen() {
+export default function SettingsScreen({ onChatCleared }: { onChatCleared: () => void }) {
   const { baseUrl, token, logout, changePassword: saveNewPassword } = useAuth();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -44,6 +47,32 @@ export default function SettingsScreen() {
   const [changingPassword, setChangingPassword] = useState(false);
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [passwordChanged, setPasswordChanged] = useState(false);
+  const [city, setCity] = useState("");
+  const [dataNote, setDataNote] = useState("");
+
+  async function download() {
+    if (!token) return;
+    setDataNote("Getting it ready…");
+    try {
+      const data = await api.getBackup(baseUrl, token);
+      const bytes = new TextEncoder().encode(JSON.stringify(data, null, 2));
+      const saved = await saveToDevice({ name: `jarvys-copy-${today()}.json`, mime: "application/json", bytes });
+      setDataNote(saved ? "Saved." : "Tap the button once more to save it.");
+    } catch (e) {
+      setDataNote(e instanceof Error ? e.message : "Couldn't make the copy");
+    }
+  }
+
+  async function clearChat() {
+    if (!token) return;
+    try {
+      await api.clearMessages(baseUrl, token);
+      setDataNote("Chat cleared.");
+      onChatCleared();
+    } catch (e) {
+      setDataNote(e instanceof Error ? e.message : "Couldn't clear the chat");
+    }
+  }
 
   useEffect(() => {
     if (!token) return;
@@ -53,6 +82,7 @@ export default function SettingsScreen() {
         setAssistantName(s.assistantName);
         setInstructions(s.instructions);
         setPreferredProvider(s.preferredProvider);
+        setCity(String(s.preferences.city ?? ""));
       })
       .catch((e) => setError(e instanceof Error ? e.message : "Failed to load settings"))
       .finally(() => setLoading(false));
@@ -64,7 +94,8 @@ export default function SettingsScreen() {
     setError(null);
     setSaved(false);
     try {
-      await api.updateSettings(baseUrl, token, { assistantName, instructions, preferredProvider });
+      const { preferences } = await api.getSettings(baseUrl, token);
+      await api.updateSettings(baseUrl, token, { assistantName, instructions, preferredProvider, preferences: { ...preferences, city: city.trim() } });
       setSaved(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to save settings");
@@ -112,6 +143,9 @@ export default function SettingsScreen() {
         numberOfLines={6}
         placeholder="e.g. Be brief. Prefer bullet points."
       />
+
+      <Text style={styles.label}>Town for weather</Text>
+      <TextInput style={styles.input} value={city} onChangeText={setCity} placeholder="Town, State" />
 
       <Text style={styles.label}>Default AI</Text>
       <Text style={styles.hint}>
@@ -171,6 +205,21 @@ export default function SettingsScreen() {
           title={changingPassword ? "Changing..." : "Change password"}
           onPress={changePassword}
           disabled={changingPassword || !currentPassword || !newPassword}
+        />
+      </View>
+
+      <Text style={styles.sectionTitle}>Your data</Text>
+      <Text style={styles.hint}>Download a copy of your reminders, notes, trackers and chat to keep somewhere safe.</Text>
+      <View style={styles.spacing}>
+        <Button title="Download a copy" onPress={download} />
+      </View>
+      {dataNote ? <Text style={styles.hint}>{dataNote}</Text> : null}
+      <View style={{ marginTop: 12 }}>
+        <ConfirmAction
+          label="Clear the chat"
+          warning="Delete the whole conversation, and the files attached to it? Reminders and notes stay. This can’t be undone."
+          action="Clear it"
+          onConfirm={clearChat}
         />
       </View>
 

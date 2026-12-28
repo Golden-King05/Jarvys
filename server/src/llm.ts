@@ -1,3 +1,4 @@
+import { asksToSave, isAboutLife, lifeTool, LIFE_DECLARATION, LIFE_PROMPT, type LifeContext } from "./life/chat.js";
 import { getAirQuality } from "./airquality.js";
 import { convertCurrency } from "./currency.js";
 import { findMapPointsByName, findMapPointsByTag, getDistinctTagKeys, type PointTag } from "./db.js";
@@ -1159,7 +1160,7 @@ function estimateTokens(text: string): number {
   return Math.ceil(text.length / 4);
 }
 
-function buildSystemPrompt(assistantName: string, instructions: string): string {
+function buildSystemPrompt(assistantName: string, instructions: string, context = ""): string {
   return [
     `You are ${assistantName}, a helpful personal assistant.`,
     "Reply in plain conversational text — no markdown (no **bold**, headers, tables, or bullet lists with *dashes) since replies are shown as plain text and sometimes read aloud.",
@@ -1184,6 +1185,7 @@ function buildSystemPrompt(assistantName: string, instructions: string): string 
     "Beyond architecture/start_date, this app has a growing documented set of standard tags (start_date, end_date, building, building_type, water_type, current, military_installation, military_installation_structure, amenity, brand, name, brand_historic_location, shop_type, shop_products, food_type, food_style, food_product, product_or_type_notability, shop_historic_location, food_historic_location, religion, denomination, website, phone, wikidata, wikipedia:(language code), and the addr:street/addr:city/addr:state/addr:postcode/addr:country address fields) with fixed accepted values, a format to follow, or a specific meaning — call get_point_tag_reference for the full reference (values, meaning, how some combine) whenever tagging a point with propose_map_point might warrant one of these, or before answering a question that depends on one; don't guess at a documented tag's exact values from memory, since getting one wrong (e.g. inventing a value not in the real set) makes it useless for future searches. A tag's stored value can itself combine more than one applicable value, joined by ';' with no surrounding spaces (e.g. brand_historic_location: 'first;registered'). start_date/end_date also accept a decade/century shorthand ending in 's' (e.g. 1910s, 2010s) — a year ending in two zeros spans the whole century (1900s = 1900-1999), any other ten's-place year spans just that decade (1910s = 1910-1919 only).",
     "For a question like 'where is the first McDonald's' — a specific location of a named brand — call find_points_by_tag with key 'brand' and the brand's name as value; each match comes back with its full tags, so check brand_historic_location on each for 'first' (find_points_by_tag's value match is a substring, so searching 'first' there already also catches 'first_with_name' and 'first_without_name' in one call — see get_point_tag_reference for what those mean and how to pick between them if more than one location comes back). If nothing turns up — no matching brand tag at all, or none with a relevant brand_historic_location — say plainly that it doesn't look like it's saved on the map yet, then go ahead and call search_wikipedia or search_web to actually answer it instead of relying on memory alone; the map lookup having come up empty is exactly why an external search is warranted here, not a reason to skip one. Always call find_points_by_tag before either of those for this kind of question (even though it'll come back empty) — that's what shows the map search as attempted-and-failed for this reply rather than skipped, since both it and whichever search you fall back to end up listed together as this reply's sources.",
     instructions ? `Follow these instructions from your user: ${instructions}` : null,
+    context || null,
   ]
     .filter(Boolean)
     .join(" ");
@@ -1317,17 +1319,22 @@ async function runGroqPath(params: {
   offerThinkingTool: boolean;
   familyTree: boolean;
   familyFocus: boolean;
+  // The reminders-and-notes tool, when the message calls for it.
+  life?: LifeContext;
 }): Promise<ChatResult> {
   const { apiKey, userId, systemPrompt, message, offerThinkingTool } = params;
   const familyTools = params.familyTree ? FAMILY_TREE_TOOLS.map((f) => ({ type: "function", function: f })) : [];
-  const baseTools = params.familyFocus ? [SEARCH_WIKIPEDIA_TOOL, SEARCH_WEB_TOOL] : GROQ_TOOLS;
-  const tools = [...baseTools, ...familyTools];
+  // A request about their own reminders or notes gets a small set of tools, to
+  // stay within the free allowance.
+  const lifeTools = params.life ? [{ type: "function", function: LIFE_DECLARATION }] : [];
+  const baseTools = params.familyFocus ? [SEARCH_WIKIPEDIA_TOOL, SEARCH_WEB_TOOL] : params.life ? [GET_WEATHER_TOOL, SEARCH_WEB_TOOL] : GROQ_TOOLS;
+  const tools = [...baseTools, ...familyTools, ...lifeTools];
   const { history, droppedMessages } = trimHistoryForGroq(
     params.history,
     params.droppedMessages,
     systemPrompt,
     message,
-    params.familyFocus
+    params.familyFocus || params.life
       ? estimateTokens(JSON.stringify(tools))
       : GROQ_TOOLS_TOKEN_ESTIMATE + (familyTools.length ? estimateTokens(JSON.stringify(familyTools)) : 0)
   );
@@ -1381,7 +1388,8 @@ async function runGroqPath(params: {
     { role: "user", content: message },
   ];
 
-  const forceForecastTool = !params.familyFocus && looksLikeForecastRequest(message);
+  const forceForecastTool = !params.familyFocus && !params.life && looksLikeForecastRequest(message);
+  const runLife = params.life ? lifeTool(params.life) : null;
 
   for (let iteration = 0; iteration < MAX_TOOL_ITERATIONS + (params.familyFocus ? 3 : 0); iteration++) {
     const res = await fetch(GROQ_API_URL, {
@@ -1470,7 +1478,10 @@ async function runGroqPath(params: {
 
     messages.push({ role: "assistant", content: responseMessage.content, tool_calls: responseMessage.tool_calls });
     for (const call of responseMessage.tool_calls) {
-      const { result, mapData: toolMapData, layerCommand: toolLayerCommand } = await executeTool(call, userId, calledTools);
+      const { result, mapData: toolMapData, layerCommand: toolLayerCommand } =
+        call.function.name === "my_stuff" && runLife
+          ? { result: await runLife(parseArgs(call.function.arguments)), mapData: null, layerCommand: undefined }
+          : await executeTool(call, userId, calledTools);
       calledTools.add(call.function.name);
       if (didToolCallFail(call.function.name, result)) {
         toolsFailed.add(call.function.name);
@@ -1504,6 +1515,14 @@ async function runGroqPath(params: {
   };
 }
 
+function parseArgs(text: string): Record<string, unknown> {
+  try {
+    return JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+}
+
 // A provider's error, trimmed for showing in the chat, with no API key in it.
 function shortError(err: unknown): string {
   const text = err instanceof Error ? err.message : String(err);
@@ -1517,7 +1536,7 @@ type ReplyParams = Parameters<typeof replyWithModels>[0];
 async function replyAboutFiles(params: ReplyParams, files: StoredFile[], familyTree: boolean): Promise<ChatResult> {
   const outputs: FileMeta[] = [];
   const systemPrompt = [
-    buildSystemPrompt(params.assistantName, params.instructions),
+    buildSystemPrompt(params.assistantName, params.instructions, params.context),
     familyTree ? FAMILY_TREE_PROMPT : null,
     filePrompt(files),
   ]
@@ -1563,18 +1582,24 @@ async function replyAboutFiles(params: ReplyParams, files: StoredFile[], familyT
   }
 }
 
-export async function getAssistantReply(params: ReplyParams, files: StoredFile[] = []): Promise<ChatResult> {
+export async function getAssistantReply(params: ReplyParams, files: StoredFile[] = [], life?: LifeContext): Promise<ChatResult> {
   const familyTree = await hasFamilyTreeAccess(params.userId);
   if (files.length) return replyAboutFiles(params, files, familyTree);
   const previous = [...params.history].reverse().find((t) => t.role === "user")?.content;
   const familyFocus = familyTree && isAboutFamily(params.message, previous);
-  const result = await replyWithModels(params, familyTree, familyFocus);
+  const lifeFocus = !familyFocus && life && isAboutLife(params.message) ? life : undefined;
+  const result = await replyWithModels(params, familyTree, familyFocus, lifeFocus);
+  if (lifeFocus && result.reply && asksToSave(params.message) && !result.toolsUsed.includes("my_stuff")) {
+    result.reply += "\n\n(Note: nothing was saved.)";
+  }
   // A model can claim an edit it never made, so say so from what actually ran.
   if (familyFocus && result.reply && asksForChange(params.message) && !result.toolsUsed.some((t) => t === "edit_family_tree" || t === "add_life_event")) {
     result.reply += "\n\n(Note: nothing in your family tree was changed.)";
   }
   return result;
 }
+
+const geminiLife = (life: LifeContext) => ({ declaration: LIFE_DECLARATION, run: lifeTool(life) });
 
 async function replyWithModels(params: {
   userId: string;
@@ -1587,7 +1612,9 @@ async function replyWithModels(params: {
   // Defaults to "groq". The other provider is still used as an automatic
   // backup if the preferred one is down, regardless of which is preferred.
   preferredProvider?: Provider;
-}, familyTree: boolean, familyFocus: boolean): Promise<ChatResult> {
+  // What is known about the user: the time there, and what they asked to be remembered.
+  context?: string;
+}, familyTree: boolean, familyFocus: boolean, life?: LifeContext): Promise<ChatResult> {
   const groqKey = process.env.GROQ_API_KEY;
   const preferred = params.preferredProvider ?? "groq";
 
@@ -1598,8 +1625,17 @@ async function replyWithModels(params: {
           "Reply in plain conversational text with no markdown, briefly and directly.",
           FAMILY_TREE_PROMPT,
           params.instructions ? `Follow these instructions from your user: ${params.instructions}` : null,
+          params.context || null,
         ]
-      : [buildSystemPrompt(params.assistantName, params.instructions), familyTree ? FAMILY_TREE_PROMPT : null]
+      : life
+        ? [
+            `You are ${params.assistantName}, a helpful personal assistant.`,
+            "Reply in plain conversational text with no markdown, briefly and directly.",
+            LIFE_PROMPT,
+            params.instructions ? `Follow these instructions from your user: ${params.instructions}` : null,
+            params.context || null,
+          ]
+        : [buildSystemPrompt(params.assistantName, params.instructions, params.context), familyTree ? FAMILY_TREE_PROMPT : null]
   )
     .filter(Boolean)
     .join(" ");
@@ -1620,6 +1656,7 @@ async function replyWithModels(params: {
       thinking: true,
       familyTree,
       familyFocus,
+      life: life && geminiLife(life),
     });
     return { ...result, provider: "gemini", providerNote: null };
   }
@@ -1635,6 +1672,7 @@ async function replyWithModels(params: {
         thinking: false,
         familyTree,
         familyFocus,
+        life: life && geminiLife(life),
       });
       return { ...result, provider: "gemini", providerNote: null };
     } catch (err) {
@@ -1661,6 +1699,7 @@ async function replyWithModels(params: {
           offerThinkingTool: false,
           familyTree,
           familyFocus,
+          life,
         });
         return { ...result, providerNote: "Gemini (your default) was unavailable, so this reply came from Groq instead." };
       } catch (groqErr) {
@@ -1695,6 +1734,7 @@ async function replyWithModels(params: {
       offerThinkingTool: !params.forceReasoningEffort,
       familyTree,
       familyFocus,
+      life,
     });
   } catch (err) {
     if (!(err instanceof GroqRateLimitError)) {
@@ -1715,6 +1755,7 @@ async function replyWithModels(params: {
         thinking: false,
         familyTree,
         familyFocus,
+        life: life && geminiLife(life),
       });
       return {
         ...result,

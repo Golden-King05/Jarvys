@@ -28,6 +28,10 @@ import RingChart from "../components/RingChart";
 import InlineMapCard from "../components/InlineMapCard";
 import ApiUsedBadge from "../components/ApiUsedBadge";
 import FileChip from "../components/FileChip";
+import MessageActions from "../components/MessageActions";
+import { Chip } from "../components/kit";
+import { useItems, type Task } from "../utils/useLife";
+import { today } from "../utils/when";
 import { pickFiles, sizeLabel, type PickedFile } from "../utils/files";
 
 const MAX_ATTACHED = 5;
@@ -67,27 +71,48 @@ const COMPRESSION_THRESHOLD_RATIO = 0.75;
 
 // The system prompt asks the model to avoid markdown, but it doesn't always
 // comply — render **bold** spans properly instead of showing literal
-// asterisks when it slips through.
+// asterisks when it slips through. Web addresses can be tapped.
 function renderFormattedText(text: string) {
-  return text.split(/(\*\*[^*]+\*\*)/g).map((part, i) =>
-    part.startsWith("**") && part.endsWith("**") && part.length > 4 ? (
-      <Text key={i} style={styles.bold}>
-        {part.slice(2, -2)}
-      </Text>
-    ) : (
-      part
-    )
-  );
+  return text.split(/(\*\*[^*]+\*\*|https?:\/\/[^\s<>"]*[^\s<>".,;:!?)\]'])/g).map((part, i) => {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return (
+        <Text key={i} style={styles.bold}>
+          {part.slice(2, -2)}
+        </Text>
+      );
+    }
+    if (/^https?:\/\//.test(part)) {
+      return (
+        <Text key={i} style={styles.link} accessibilityRole="link" onPress={() => void Linking.openURL(part)}>
+          {part}
+        </Text>
+      );
+    }
+    return part;
+  });
 }
 
+const SUGGESTIONS = [
+  { label: "What’s my day look like?", send: true },
+  { label: "Remind me to ", send: false },
+  { label: "Add milk to my shopping list", send: false },
+  { label: "I spent $", send: false },
+  { label: "Note: ", send: false, name: "Take a note" },
+];
+
 interface HomeScreenProps {
+  visible: boolean;
+  onOpenToday: () => void;
   onMapData: (data: MapData) => void;
   verifySignal?: number;
   onLayerCommand?: (cmd: LayerCommand) => void;
 }
 
-export default function HomeScreen({ onMapData, verifySignal, onLayerCommand }: HomeScreenProps) {
+export default function HomeScreen({ visible, onOpenToday, onMapData, verifySignal, onLayerCommand }: HomeScreenProps) {
   const { baseUrl, token, serverStatus } = useAuth();
+  const tasks = useItems<Task>("task");
+  const dueCount = tasks.items.filter((t) => !t.done && t.due && t.due.slice(0, 10) <= today()).length;
+  const inputRef = useRef<TextInput>(null);
   const [input, setInput] = useState("");
   const [attached, setAttached] = useState<PickedFile[]>([]);
   // The last files sent, which follow-up messages are about until closed.
@@ -364,6 +389,11 @@ export default function HomeScreen({ onMapData, verifySignal, onLayerCommand }: 
     : 0;
   const dailyBarColor = rateLimitPercent < 10 ? "#c0392b" : "#2980b9";
 
+  const reloadTasks = tasks.reload;
+  useEffect(() => {
+    if (visible && !thinking) void reloadTasks();
+  }, [visible, thinking, reloadTasks]);
+
   // Keeps the newest message (or the thinking indicator) in view instead of
   // leaving the user staring at whatever was previously at the bottom.
   useEffect(() => {
@@ -444,9 +474,34 @@ export default function HomeScreen({ onMapData, verifySignal, onLayerCommand }: 
         </View>
       ) : null}
 
+      {dueCount ? (
+        <TouchableOpacity style={styles.dueStrip} onPress={onOpenToday} accessibilityRole="button">
+          <Ionicons name="alarm-outline" size={16} color="#1b4f72" />
+          <Text style={styles.dueText}>
+            {dueCount} thing{dueCount === 1 ? "" : "s"} due today
+          </Text>
+          <Ionicons name="chevron-forward" size={16} color="#1b4f72" />
+        </TouchableOpacity>
+      ) : null}
+
       <ScrollView ref={scrollViewRef} style={styles.messages} contentContainerStyle={{ padding: 16 }}>
         {messages.length === 0 ? (
-          <Text style={styles.placeholder}>Say something to your assistant.</Text>
+          <>
+            <Text style={styles.placeholder}>Say something to your assistant.</Text>
+            <View style={styles.suggestions}>
+              {SUGGESTIONS.map((s) => (
+                <Chip
+                  key={s.label}
+                  label={s.name ? `${s.name}…` : s.label.trim() + (s.label.endsWith(" ") || s.label.endsWith("$") ? "…" : "")}
+                  onPress={() => {
+                    if (s.send) return void sendMessage(s.label);
+                    setInput(s.label);
+                    inputRef.current?.focus();
+                  }}
+                />
+              ))}
+            </View>
+          </>
         ) : null}
         {messages.map((m, i) => (
           <View key={i}>
@@ -468,6 +523,7 @@ export default function HomeScreen({ onMapData, verifySignal, onLayerCommand }: 
             {m.mapData ? (
               <InlineMapCard mapData={m.mapData} onVerifyMap={() => sendMessage("Verify the map")} />
             ) : null}
+            {m.from === "assistant" ? <MessageActions text={m.text} /> : null}
             {m.from === "assistant" && (m.toolsUsed?.length || m.toolsFailed?.length) ? (
               <ApiUsedBadge toolsUsed={m.toolsUsed ?? []} toolsFailed={m.toolsFailed ?? []} />
             ) : null}
@@ -553,6 +609,7 @@ export default function HomeScreen({ onMapData, verifySignal, onLayerCommand }: 
           <Ionicons name="attach" size={22} color="#333" />
         </TouchableOpacity>
         <TextInput
+          ref={inputRef}
           style={styles.input}
           value={input}
           onChangeText={setInput}
@@ -576,6 +633,10 @@ const styles = StyleSheet.create({
   you: { fontFamily: fonts.semiBold, marginBottom: 8 },
   assistant: { fontFamily: fonts.regular, marginBottom: 8 },
   bold: { fontFamily: fonts.semiBold },
+  link: { color: "#2471a3", textDecorationLine: "underline" },
+  dueStrip: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingVertical: 8, backgroundColor: "#eaf2f8" },
+  dueText: { flex: 1, fontFamily: fonts.medium, fontSize: 13, color: "#1b4f72" },
+  suggestions: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 8, marginTop: 16 },
   system: { fontFamily: fonts.regular, marginBottom: 8, fontStyle: "italic", color: "#888", fontSize: 12 },
   thinkingIndicator: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 4, marginBottom: 8 },
   thinkingIndicatorText: { fontFamily: fonts.regular, color: "#888", fontSize: 13 },

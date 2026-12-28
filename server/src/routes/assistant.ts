@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { Router } from "express";
 import { z } from "zod";
 import { plainConversion } from "../fileChat.js";
+import { localNow } from "../life/dates.js";
+import { aboutUser, plainCommand } from "../life/chat.js";
 import { getFile, type FileMeta, type StoredFile } from "../fileStore.js";
 import { db, saveMapPointsFromSearch, type AssistantSettingsRow, type ChatMessageRow } from "../db.js";
 import { getAssistantReply, transcribeAudio, type MapData, type Provider } from "../llm.js";
@@ -161,6 +163,21 @@ assistantRouter.put(
   })
 );
 
+// Starts the conversation over, including the files attached to it.
+assistantRouter.delete(
+  "/messages",
+  asyncHandler(async (req: AuthedRequest, res) => {
+    await db.batch(
+      [
+        { sql: "DELETE FROM chat_messages WHERE user_id = ?", args: [req.userId!] },
+        { sql: "DELETE FROM chat_files WHERE user_id = ?", args: [req.userId!] },
+      ],
+      "write"
+    );
+    res.status(204).end();
+  })
+);
+
 // The account's saved conversation, oldest first — loaded on app open so a
 // refresh or a different device picks up where the last one left off.
 assistantRouter.get(
@@ -189,6 +206,8 @@ const chatSchema = z.object({
   // Earlier files the app shows as still being talked about. Nothing is read
   // unless the app names it here, so the user can see and close it.
   contextFileIds: z.array(z.string().max(64)).max(5).optional(),
+  // The time where the user is, "YYYY-MM-DDTHH:MM".
+  now: z.string().max(20).optional(),
 });
 
 assistantRouter.post("/chat", async (req: AuthedRequest, res) => {
@@ -213,8 +232,13 @@ assistantRouter.post("/chat", async (req: AuthedRequest, res) => {
       await saveChatMessage(req.userId!, "assistant", reply, result?.mapData, result?.toolsUsed, result?.toolsFailed, made);
     };
 
-    // A simple "make this a PDF" is done directly, without using any AI allowance.
-    const plain = await plainConversion(req.userId!, message, files);
+    const city = String(JSON.parse(row!.preferences_json).city ?? "").slice(0, 100);
+    const life = { userId: req.userId!, now: localNow(parsed.data.now), city };
+
+    // Simple requests ("remind me to…", "make this a PDF") are done directly,
+    // without using any AI allowance.
+    const command = ids.length ? null : await plainCommand(life, message);
+    const plain = command ? { reply: command, outputs: [] } : await plainConversion(req.userId!, message, files);
     if (plain) {
       await save(plain.reply, undefined, plain.outputs);
       return res.json({
@@ -247,8 +271,10 @@ assistantRouter.post("/chat", async (req: AuthedRequest, res) => {
         }),
         forceReasoningEffort: parsed.data.forceReasoningEffort,
         preferredProvider: row!.preferred_provider as Provider,
+        context: await aboutUser(life),
       },
-      files
+      files,
+      life
     );
 
     // A thinkingRequest means the model wants to ask before it answers —

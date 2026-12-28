@@ -8,6 +8,11 @@ interface ToolInfo {
 }
 
 const TOOL_LABELS: Record<string, ToolInfo> = {
+  my_stuff: {
+    label: "Your planner",
+    icon: "🗒️",
+    url: "https://golden-king05.github.io/Jarvys/",
+  },
   search_wikipedia: {
     label: "Wikipedia",
     icon: "📖",
