@@ -33,6 +33,21 @@ export interface ThinkingRequest {
 
 export type Provider = "groq" | "gemini" | "local";
 
+export interface RomanoStatus {
+  connected: boolean;
+  // What chat's AI may read.
+  bible: boolean;
+  study: boolean;
+  congregation: boolean;
+}
+
+export interface CongregationSummary {
+  congregation: string;
+  meetings: { date: string; kind: "midweek" | "weekend"; study: string; parts: string[] }[];
+  talks: { date: string; speaker: string; outline: string; title: string; occasion: string }[];
+  myTalks: { date: string; outline: string; title: string; hall: string }[];
+}
+
 export interface HomeStatus {
   paired: boolean;
   online: boolean;
@@ -592,6 +607,14 @@ export const api = {
   },
 
   clearMessages: (baseUrl: string, token: string) => request<void>(baseUrl, "/assistant/messages", { method: "DELETE", token }),
+
+  // Index Romano (server: routes/romano.ts).
+  romanoStatus: (baseUrl: string, token: string) => request<RomanoStatus>(baseUrl, "/romano/status", { token }),
+  romanoConnect: (baseUrl: string, token: string) => request<{ url: string }>(baseUrl, "/romano/connect", { method: "POST", token }),
+  romanoFinish: (baseUrl: string, token: string, ticket: string) => request<RomanoStatus>(baseUrl, "/romano/finish", { method: "POST", token, body: { ticket } }),
+  romanoSettings: (baseUrl: string, token: string, changes: Partial<RomanoStatus>) => request<RomanoStatus>(baseUrl, "/romano/settings", { method: "PUT", token, body: changes }),
+  romanoRemove: (baseUrl: string, token: string) => request<void>(baseUrl, "/romano", { method: "DELETE", token }),
+  romanoSummary: (baseUrl: string, token: string) => request<CongregationSummary>(baseUrl, `/romano/summary?now=${localNow()}`, { token, timeoutMs: 90000 }),
 
   // The user's own AI (server: routes/bridge.ts).
   homeStatus: (baseUrl: string, token: string) => request<HomeStatus>(baseUrl, "/bridge/status", { token }),

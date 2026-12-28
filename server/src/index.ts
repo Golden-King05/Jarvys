@@ -14,6 +14,7 @@ import { lifeRouter } from "./routes/life.js";
 import { osmRouter } from "./routes/osm.js";
 import { osmEditorRouter } from "./routes/osmEditor.js";
 import { pointsRouter } from "./routes/points.js";
+import { romanoRouter } from "./routes/romano.js";
 import { wikipediaRouter } from "./routes/wikipedia.js";
 
 const app = express();
@@ -37,6 +38,7 @@ app.use("/geocode", geocodeRouter);
 app.use("/lidar-tiles", lidarTilesRouter);
 app.use("/inventory", inventoryRouter);
 app.use("/life", lifeRouter);
+app.use("/romano", romanoRouter);
 app.use("/genealogy", genealogyRouter);
 
 // Last-resort net: any route error that reaches here (typically forwarded by

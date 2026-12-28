@@ -22,6 +22,7 @@ import MapScreen from "./src/screens/MapScreen";
 import SettingsScreen from "./src/screens/SettingsScreen";
 import ToolsScreen, { type ToolKey } from "./src/screens/ToolsScreen";
 import TimerBanner from "./src/components/TimerBanner";
+import { hasReturn } from "./src/utils/romanoReturn";
 import TodayScreen from "./src/screens/TodayScreen";
 import PlannerScreen from "./src/screens/PlannerScreen";
 import NotesScreen from "./src/screens/NotesScreen";
@@ -31,7 +32,8 @@ import TrackersScreen from "./src/screens/TrackersScreen";
 type Tab = "chat" | "map" | "editor" | "genealogy" | "today" | "planner" | "notes" | "reading" | "trackers" | "inventory" | "tools" | "settings";
 
 function AuthedApp() {
-  const [tab, setTab] = useState<Tab>("chat");
+  // Coming back from Index Romano's sign-in goes straight to Settings.
+  const [tab, setTab] = useState<Tab>(() => (hasReturn() ? "settings" : "chat"));
   // Changing this starts the chat screen afresh, after its history is cleared.
   const [chatVersion, setChatVersion] = useState(0);
   // Which tool is open, so coming back to Tools lands where you were.

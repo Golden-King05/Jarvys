@@ -1,3 +1,5 @@
+import type { Personal, Tool } from "./personal.js";
+import { hasReference, isAboutRomano, romanoTool } from "./romano/features.js";
 import { askHome, getBridge, HomeAiError, type Bridge } from "./home/bridge.js";
 import { asksToSave, isAboutLife, lifeTool, LIFE_DECLARATION, LIFE_PROMPT, type LifeContext } from "./life/chat.js";
 import { getAirQuality } from "./airquality.js";
@@ -1320,23 +1322,22 @@ async function runGroqPath(params: {
   offerThinkingTool: boolean;
   familyTree: boolean;
   familyFocus: boolean;
-  // The reminders-and-notes tool, when the message calls for it.
-  life?: LifeContext;
+  // Tools for their own things, when the message calls for them.
+  personal?: Personal;
 }): Promise<ChatResult> {
   const { apiKey, userId, systemPrompt, message, offerThinkingTool } = params;
   const familyTools = params.familyTree ? FAMILY_TREE_TOOLS.map((f) => ({ type: "function", function: f })) : [];
-  // A request about their own reminders or notes gets a small set of tools, to
-  // stay within the free allowance.
-  const lifeTools = params.life ? [{ type: "function", function: LIFE_DECLARATION }] : [];
-  // The first answer has to use it, so nothing is claimed without being done.
-  const baseTools = params.familyFocus ? [SEARCH_WIKIPEDIA_TOOL, SEARCH_WEB_TOOL] : params.life ? [] : GROQ_TOOLS;
-  const tools = [...baseTools, ...familyTools, ...lifeTools];
+  // A request about their own things gets only those tools, to stay within the
+  // free allowance.
+  const ownTools = params.personal?.tools.map((t) => ({ type: "function", function: t.declaration })) ?? [];
+  const baseTools = params.familyFocus ? [SEARCH_WIKIPEDIA_TOOL, SEARCH_WEB_TOOL] : params.personal ? [] : GROQ_TOOLS;
+  const tools = [...baseTools, ...familyTools, ...ownTools];
   const { history, droppedMessages } = trimHistoryForGroq(
     params.history,
     params.droppedMessages,
     systemPrompt,
     message,
-    params.familyFocus || params.life
+    params.familyFocus || params.personal
       ? estimateTokens(JSON.stringify(tools))
       : GROQ_TOOLS_TOKEN_ESTIMATE + (familyTools.length ? estimateTokens(JSON.stringify(familyTools)) : 0)
   );
@@ -1390,8 +1391,7 @@ async function runGroqPath(params: {
     { role: "user", content: message },
   ];
 
-  const forceForecastTool = !params.familyFocus && !params.life && looksLikeForecastRequest(message);
-  const runLife = params.life ? lifeTool(params.life) : null;
+  const forceForecastTool = !params.familyFocus && !params.personal && looksLikeForecastRequest(message);
 
   for (let iteration = 0; iteration < MAX_TOOL_ITERATIONS + (params.familyFocus ? 3 : 0); iteration++) {
     const res = await fetch(GROQ_API_URL, {
@@ -1407,7 +1407,7 @@ async function runGroqPath(params: {
         tool_choice:
           iteration === 0 && forceForecastTool
             ? { type: "function", function: { name: "get_weather_forecast" } }
-            : iteration === 0 && (params.familyFocus || params.life)
+            : iteration === 0 && (params.familyFocus || params.personal?.force)
               ? "required"
               : "auto",
         // Qwen3.6 defaults to an extended "thinking" mode that can burn
@@ -1481,8 +1481,8 @@ async function runGroqPath(params: {
     messages.push({ role: "assistant", content: responseMessage.content, tool_calls: responseMessage.tool_calls });
     for (const call of responseMessage.tool_calls) {
       const { result, mapData: toolMapData, layerCommand: toolLayerCommand } =
-        call.function.name === "my_stuff" && runLife
-          ? { result: await runLife(parseArgs(call.function.arguments)), mapData: null, layerCommand: undefined }
+        ownTool(params.personal, call.function.name)
+          ? { result: await ownTool(params.personal, call.function.name)!.run(parseArgs(call.function.arguments)), mapData: null, layerCommand: undefined }
           : await executeTool(call, userId, calledTools);
       calledTools.add(call.function.name);
       if (didToolCallFail(call.function.name, result)) {
@@ -1544,7 +1544,7 @@ async function runHomePath(params: {
   droppedMessages: number;
   familyTree: boolean;
   familyFocus: boolean;
-  life?: LifeContext;
+  personal?: Personal;
   // Pictures to look at, for models that can.
   images?: string[];
 }): Promise<ChatResult> {
@@ -1556,9 +1556,8 @@ async function runHomePath(params: {
   }
 
   const family = params.familyFocus ? FAMILY_TREE_TOOLS.map((f) => ({ type: "function", function: f })) : [];
-  const life = params.life ? [{ type: "function", function: LIFE_DECLARATION }] : [];
-  let tools: unknown[] = params.familyFocus ? [...family, SEARCH_WIKIPEDIA_TOOL] : [...life, ...HOME_TOOLS];
-  const runLife = params.life ? lifeTool(params.life) : null;
+  const own = params.personal?.tools.map((t) => ({ type: "function", function: t.declaration })) ?? [];
+  let tools: unknown[] = params.familyFocus ? [...family, SEARCH_WIKIPEDIA_TOOL] : [...own, ...HOME_TOOLS];
 
   const question: unknown = params.images?.length
     ? [{ type: "text", text: params.message }, ...params.images.map((url) => ({ type: "image_url", image_url: { url } }))]
@@ -1606,8 +1605,8 @@ async function runHomePath(params: {
       const offered = tools.some((t) => (t as { function: { name: string } }).function.name === name);
       const { result, mapData: found } = !offered
         ? { result: { error: "There is no such tool." }, mapData: null }
-        : name === "my_stuff" && runLife
-          ? { result: await runLife(parseArgs(call.function.arguments)), mapData: null }
+        : ownTool(params.personal, name)
+          ? { result: await ownTool(params.personal, name)!.run(parseArgs(call.function.arguments)), mapData: null }
           : await executeTool(call, params.userId, calledTools);
       calledTools.add(name);
       if (offered) (didToolCallFail(name, result) ? toolsFailed : toolsUsed).add(name);
@@ -1634,6 +1633,8 @@ const homePrompt = (name: string, instructions: string, context?: string, extra?
 async function homeFor(params: ReplyParams): Promise<Bridge | null> {
   return params.preferredProvider === "local" ? getBridge(params.userId) : null;
 }
+
+const ownTool = (personal: Personal | undefined, name: string) => personal?.tools.find((t) => t.declaration.name === name);
 
 function parseArgs(text: string): Record<string, unknown> {
   try {
@@ -1749,30 +1750,39 @@ export async function getAssistantReply(params: ReplyParams, files: StoredFile[]
   const previous = [...params.history].reverse().find((t) => t.role === "user")?.content;
   const familyFocus = familyTree && isAboutFamily(params.message, previous);
   const bridge = await homeFor(params);
-  // Their own AI costs nothing per question, so it always has the planner.
+  // Their own AI costs nothing per question, so it always has their tools.
   const lifeFocus = !familyFocus && life && (bridge || isAboutLife(params.message)) ? life : undefined;
+  const romano = !familyFocus && (bridge || isAboutRomano(params.message)) ? await romanoTool(params.userId) : null;
+  const tools: Tool[] = [...(lifeFocus ? [{ declaration: LIFE_DECLARATION, run: lifeTool(lifeFocus) }] : []), ...(romano ? [romano.tool] : [])];
+  const personal: Personal | undefined = tools.length
+    ? {
+        tools,
+        prompt: [lifeFocus ? LIFE_PROMPT : null, romano?.prompt].filter(Boolean).join(" "),
+        force: bridge ? false : !!lifeFocus || hasReference(params.message),
+      }
+    : undefined;
   let result: ChatResult;
   if (bridge) {
     try {
       result = await runHomePath({
         userId: params.userId,
         bridge,
-        systemPrompt: homePrompt(params.assistantName, params.instructions, params.context, familyFocus ? FAMILY_TREE_PROMPT : lifeFocus ? LIFE_PROMPT : null),
+        systemPrompt: homePrompt(params.assistantName, params.instructions, params.context, familyFocus ? FAMILY_TREE_PROMPT : personal?.prompt),
         message: params.message,
         history: params.history,
         droppedMessages: 0,
         familyTree,
         familyFocus,
-        life: lifeFocus,
+        personal,
       });
     } catch (err) {
       // Nothing goes to a cloud AI unless the user said it may.
       if (!(err instanceof HomeAiError) || !bridge.cloudFallback) throw err;
-      result = await replyWithModels({ ...params, preferredProvider: "groq", forceReasoningEffort: "none" }, familyTree, familyFocus, lifeFocus);
+      result = await replyWithModels({ ...params, preferredProvider: "groq", forceReasoningEffort: "none" }, familyTree, familyFocus, personal);
       result.providerNote = `${err.message} This reply came from the cloud instead.`;
     }
   } else {
-    result = await replyWithModels(params, familyTree, familyFocus, lifeFocus);
+    result = await replyWithModels(params, familyTree, familyFocus, personal);
   }
   if (lifeFocus && result.reply && asksToSave(params.message) && !lifeFocus.changed) {
     result.reply += "\n\n(Note: nothing was saved.)";
@@ -1783,8 +1793,6 @@ export async function getAssistantReply(params: ReplyParams, files: StoredFile[]
   }
   return result;
 }
-
-const geminiLife = (life: LifeContext) => ({ declaration: LIFE_DECLARATION, run: lifeTool(life) });
 
 async function replyWithModels(params: {
   userId: string;
@@ -1799,7 +1807,7 @@ async function replyWithModels(params: {
   preferredProvider?: Provider;
   // What is known about the user: the time there, and what they asked to be remembered.
   context?: string;
-}, familyTree: boolean, familyFocus: boolean, life?: LifeContext): Promise<ChatResult> {
+}, familyTree: boolean, familyFocus: boolean, personal?: Personal): Promise<ChatResult> {
   const groqKey = process.env.GROQ_API_KEY;
   const preferred = params.preferredProvider ?? "groq";
 
@@ -1812,11 +1820,11 @@ async function replyWithModels(params: {
           params.instructions ? `Follow these instructions from your user: ${params.instructions}` : null,
           params.context || null,
         ]
-      : life
+      : personal
         ? [
             `You are ${params.assistantName}, a helpful personal assistant.`,
             "Reply in plain conversational text with no markdown, briefly and directly.",
-            LIFE_PROMPT,
+            personal.prompt,
             params.instructions ? `Follow these instructions from your user: ${params.instructions}` : null,
             params.context || null,
           ]
@@ -1841,7 +1849,7 @@ async function replyWithModels(params: {
       thinking: true,
       familyTree,
       familyFocus,
-      life: life && geminiLife(life),
+      personal,
     });
     return { ...result, provider: "gemini", providerNote: null };
   }
@@ -1857,7 +1865,7 @@ async function replyWithModels(params: {
         thinking: false,
         familyTree,
         familyFocus,
-        life: life && geminiLife(life),
+        personal,
       });
       return { ...result, provider: "gemini", providerNote: null };
     } catch (err) {
@@ -1884,7 +1892,7 @@ async function replyWithModels(params: {
           offerThinkingTool: false,
           familyTree,
           familyFocus,
-          life,
+          personal,
         });
         return { ...result, providerNote: "Gemini (your default) was unavailable, so this reply came from Groq instead." };
       } catch (groqErr) {
@@ -1919,7 +1927,7 @@ async function replyWithModels(params: {
       offerThinkingTool: !params.forceReasoningEffort,
       familyTree,
       familyFocus,
-      life,
+      personal,
     });
   } catch (err) {
     if (!(err instanceof GroqRateLimitError)) {
@@ -1940,7 +1948,7 @@ async function replyWithModels(params: {
         thinking: false,
         familyTree,
         familyFocus,
-        life: life && geminiLife(life),
+        personal,
       });
       return {
         ...result,

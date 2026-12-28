@@ -138,6 +138,23 @@ await db.executeMultiple(`
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 
+  -- The user's Index Romano sign-in (tokens are stored encrypted) and what
+  -- chat is allowed to read from it.
+  CREATE TABLE IF NOT EXISTS romano_links (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    secret TEXT NOT NULL,
+    ai_bible INTEGER NOT NULL DEFAULT 1,
+    ai_study INTEGER NOT NULL DEFAULT 0,
+    ai_congregation INTEGER NOT NULL DEFAULT 0,
+    connected_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  -- How this server is known to Index Romano.
+  CREATE TABLE IF NOT EXISTS romano_client (
+    redirect_uri TEXT PRIMARY KEY,
+    client_id TEXT NOT NULL
+  );
+
   -- Barcode inventory: a user's own physical-item catalog, sorted into
   -- categories, each item wearing a locally-generated barcode (never a real
   -- retail one) that scanning looks up to flip checked_out on and off — the

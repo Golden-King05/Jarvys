@@ -14,6 +14,7 @@ import { api, type Provider } from "../api";
 import { useAuth } from "../AuthContext";
 import ConfirmAction from "../components/ConfirmAction";
 import HomeAI from "../components/HomeAI";
+import RomanoSettings from "../components/RomanoSettings";
 import { saveToDevice } from "../utils/files";
 import { today } from "../utils/when";
 import { fonts } from "../theme";
@@ -183,6 +184,7 @@ export default function SettingsScreen({ onChatCleared }: { onChatCleared: () =>
       </View>
 
       <View style={styles.spacing}>
+        <RomanoSettings />
         <HomeAI
           inUse={preferredProvider === "local"}
           onUse={async (use) => {

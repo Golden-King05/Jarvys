@@ -211,3 +211,11 @@ Your own AI** and follow the steps: a small script
 back your AI's answers. It only makes outgoing connections, so nothing at home
 is opened to the internet.
 
+## Index Romano
+
+**Settings → Index Romano** signs in to the Index Romano app (MCP over HTTP with
+OAuth). Today then shows your meeting parts and the public talk, and verses and
+a few schedule questions are answered without any AI. Jarvys only reads. What
+chat's AI may read is chosen there; notes and congregation data are off to start
+with.
+

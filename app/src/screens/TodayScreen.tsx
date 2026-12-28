@@ -6,6 +6,7 @@ import { api, type Forecast } from "../api";
 import { useAuth } from "../AuthContext";
 import { Card, Empty, kit, Loading, Problem, Screen, Tick, Bar } from "../components/kit";
 import TaskRow from "../components/TaskRow";
+import CongregationCard from "../components/CongregationCard";
 import { Button, Field, ui } from "../components/ui";
 import { BOOKS, chapterUrl, dailyTextUrl, meetingsUrl, nextChapter } from "../utils/jw";
 import { useItems, type Expense, type Habit, type Task } from "../utils/useLife";
@@ -165,6 +166,8 @@ export default function TodayScreen({ onOpen }: { onOpen: (screen: Jump) => void
           </>
         ) : null}
       </Card>
+
+      <CongregationCard />
 
       <Card title="Habits" action="Trackers" onAction={() => onOpen("trackers")}>
         <Problem text={habits.error} />

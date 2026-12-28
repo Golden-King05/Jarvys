@@ -4,6 +4,7 @@ import { z } from "zod";
 import { plainConversion } from "../fileChat.js";
 import { localNow } from "../life/dates.js";
 import { aboutUser, plainCommand } from "../life/chat.js";
+import { romanoCommand } from "../romano/features.js";
 import { getFile, type FileMeta, type StoredFile } from "../fileStore.js";
 import { db, saveMapPointsFromSearch, type AssistantSettingsRow, type ChatMessageRow } from "../db.js";
 import { getAssistantReply, transcribeAudio, type MapData, type Provider } from "../llm.js";
@@ -237,7 +238,7 @@ assistantRouter.post("/chat", async (req: AuthedRequest, res) => {
 
     // Simple requests ("remind me to…", "make this a PDF") are done directly,
     // without using any AI allowance.
-    const command = ids.length ? null : await plainCommand(life, message);
+    const command = ids.length ? null : ((await plainCommand(life, message)) ?? (await romanoCommand(req.userId!, life.now.slice(0, 10), message)));
     const plain = command ? { reply: command, outputs: [] } : await plainConversion(req.userId!, message, files);
     if (plain) {
       await save(plain.reply, undefined, plain.outputs);
